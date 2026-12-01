@@ -94,7 +94,7 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         self.ack_col         = 1
         self.validity_col    = 2
         self.priority_col    = 3
-        self. identifier_col = 4
+        self.identifier_col = 4
         self.shelve_time_col = 5
 
         # Pririty is given by bars
@@ -360,16 +360,18 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
                         self.setData(self.createIndex(pos, 0),alarm)
                         self.setData(self.createIndex(pos, 1),alarm)
                         self.setData(self.createIndex(pos, 2),alarm)
+                        self.setData(self.createIndex(pos, 3),alarm)
+                        self.setData(self.createIndex(pos, 4),alarm)
                         if self.table_mode == TableMode.SHELVED:
-                            self.setData(self.createIndex(pos, 3), alarm)
+                            self.setData(self.createIndex(pos, 5), alarm)
             self.received_alarms.clear()
             if self.table_mode == TableMode.SHELVED and self.alarms:
-                # This emits dataChanged for all rows' column 3 every second 
+                # This emits dataChanged for all rows' column 5 every second 
                 # (since flush_alarms runs every second), causing the view 
                 # to re-call data() for the "Remaining"
                 # column and display the decremented counter.
-                top = self.createIndex(0, 3)
-                bottom = self.createIndex(len(self.alarms) - 1, 3)
+                top = self.createIndex(0, 5)
+                bottom = self.createIndex(len(self.alarms) - 1, 5)
                 self.dataChanged.emit(top, bottom)
         self._logger.debug("Alarms flushed in the table")
 
