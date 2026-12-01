@@ -9,5 +9,7 @@
     <file alias="heart-empty.png">icons/heart-empty.png</file>
     <file alias="heart.png">icons/heart.png</file>
     <file alias="tick.png">icons/tick.png</file>
+    <file alias="alarm_clear.png">icons/status-offline.png</file>
+    <file alias="alarm_set.png">icons/exclamation.png</file>
   </qresource>
 </RCC>

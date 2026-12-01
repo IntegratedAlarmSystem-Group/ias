@@ -6,7 +6,7 @@ from enum import Enum
 from PySide6.QtCore import QAbstractTableModel, QTimer
 from PySide6.QtCore import Qt, QModelIndex
 from PySide6.QtWidgets import QTableView
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QIcon
 
 from IasKafkaUtils.KafkaValueConsumer import IasValueListener
 from IasBasicTypes.IasValue import IasValue
@@ -14,6 +14,7 @@ from IasBasicTypes.IasType import IASType
 from IasBasicTypes.Priority import Priority
 from IasBasicTypes.AlarmState import AlarmState
 from IasBasicTypes.Alarm import Alarm
+from IasBasicTypes.Validity import Validity
 
 from IasCdb.Dao.IasioDao import IasioDao
 
@@ -66,6 +67,10 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         # i.e. not yet displaied in the table
         self.received_alarms: list[IasValue] = []
 
+        # Icons to show in table cells
+        self.alarm_set_icon   = QIcon(":/icons/alarm_set.png")
+        self.alarm_clear_icon = QIcon(":/icons/alarm_clear.png")
+
 
         # The alarms to display in the table
         # one alarm in one row
@@ -75,9 +80,18 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         self.alarms: list[IasValue] = []
 
         # the header of the col in the table
-        self.header = [ "State", "Priority", "Identifier" ]
+        self.header = [ "State", "Ack", "Validity", "Priority", "Identifier" ]
         if self.table_mode == TableMode.SHELVED:
             self.header.append("Remaining")
+
+        # Aliases for columns
+        self.state_col       = 0
+        self.ack_col         = 1
+        self.validity_col    = 2
+        self.priority_col    = 3
+        self. identifier_col = 4
+        self.shelve_time_col = 5
+
 
         # Set to True when the GUI is paused i.e. the table must not be update
         # and the alarms saved in a temporary buffer until resumed
@@ -114,17 +128,24 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         return alarm.alarmState
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if role == Qt.ItemDataRole.DisplayRole:
+        # See below for the nested-list data structure.
+        # .row() indexes into the outer list,
+        # .column() indexes into the sub-list
+        ias_value_in_row: IasValue = self.alarms[index.row()]
+        alarmState: AlarmState = self.get_state(ias_value_in_row)
+        validity: Validity = ias_value_in_row.iasValidity
+        priority: Priority = self.get_priority(ias_value_in_row)
 
-            # See below for the nested-list data structure.
-            # .row() indexes into the outer list,
-            # .column() indexes into the sub-list
-            ias_value_in_row = self.alarms[index.row()]
-            if index.column()==0:
-                return str(self.get_state(ias_value_in_row))
-            elif index.column()==1:
-                return str(self.get_priority(ias_value_in_row))
-            elif index.column()==2:
+        if role == Qt.ItemDataRole.DisplayRole:
+            if index.column() == self.state_col: # SET: set icon in DecorationRole
+                return # "SET" if alarmState.is_set() else "UNSET"
+            elif index.column()==self.ack_col: #ACK
+                return "ACK" if alarmState.is_acked() else "UNACK"
+            elif index.column()==self.validity_col: # VALIDITY
+                return "GOOD" if validity==Validity.RELIABLE else "BAD"
+            elif index.column()==self.priority_col: # PRIORITY
+                return priority.name
+            elif index.column()==self.identifier_col: # TAG/ID
                 iasio = self.iasios.get(ias_value_in_row.id) if self.iasios else None
                 if iasio is not None:
                     return iasio.get_tag_to_display()
@@ -135,9 +156,13 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
                     minutes = (tot_seconds % 3600) // 60
                     seconds = tot_seconds % 60
                     return f"{hours:02d}:{minutes:02d}:{seconds:02d}" 
+        elif role == Qt.DecorationRole:
+            if index.column()==self.state_col: # SET
+                return self.alarm_set_icon if alarmState.is_set() else self.alarm_clear_icon
         elif role == Qt.BackgroundRole:
-            ias_value_in_row = self.alarms[index.row()]
-            alarmState = self.get_state(ias_value_in_row)
+            # Do not set background color when icon is shown
+            if index.column()==self.state_col:
+                return
             # If the alarm is not set then colors do not depend on priority
             if not alarmState.is_set():
                 if alarmState.is_acked():
@@ -146,7 +171,6 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
                 else:
                     # Clear but not yet acked
                     return QColor.fromString('darkseagreen')
-            priority = self.get_priority(ias_value_in_row)
             if priority == Priority.CRITICAL:
                 return QColor.fromString('darkred')
             elif priority==Priority.HIGH:
@@ -158,9 +182,18 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
             else:
                 return QColor('white')
         elif role == Qt.TextAlignmentRole:
-            return Qt.AlignVCenter + Qt.AlignHCenter
+            return Qt.AlignCenter
         elif role == Qt.ForegroundRole:
             return QColor.fromString('black')
+        elif role == Qt.ToolTipRole:
+            if index.column()==self.state_col: # SET
+                return "SET" if alarmState.is_set() else "UNSET"
+            if index.column()==self.ack_col: #ACK
+                return "ACK" if alarmState.is_acked() else "UNACK"
+            elif index.column()==self.validity_col: # VALIDITY
+                return "GOOD" if validity==Validity.RELIABLE else "BAD"
+            elif index.column()==self.priority_col: # PRIORITY
+                return priority.name
 
     def rowCount(self, index):
         # The length of the outer list.
