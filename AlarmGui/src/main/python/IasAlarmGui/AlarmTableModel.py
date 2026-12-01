@@ -68,9 +68,12 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         self.received_alarms: list[IasValue] = []
 
         # Icons to show in table cells
-        self.alarm_set_icon   = QIcon(":/icons/alarm_set.png")
-        self.alarm_clear_icon = QIcon(":/icons/alarm_clear.png")
-
+        self.alarm_set_icon    = QIcon(":/icons/alarm_set.png")
+        self.alarm_clear_icon  = QIcon(":/icons/alarm_clear.png")
+        self.alarm_new_icon    = QIcon(":/icons/alarm_new.png")
+        self.alarm_acked_icon  = QIcon(":/icons/tick.png")
+        self.quality_good_icon = QIcon(":/icons/quality_good.png")
+        self.quality_bad_icon  = QIcon(":/icons/quality_bad.png")
 
         # The alarms to display in the table
         # one alarm in one row
@@ -79,8 +82,10 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         # in self.data
         self.alarms: list[IasValue] = []
 
-        # the header of the col in the table
-        self.header = [ "State", "Ack", "Validity", "Priority", "Identifier" ]
+        # The headers of the cols in the table
+        # Use unicode chars for icons only cols. 
+        # The headers of the cols no unicde would be "State", "Ack", "Validity", "Priority", "Identifier"
+        self.header = [ "\u0021", "\u2713", "\u25C8", "\u2691", "Identifier" ]
         if self.table_mode == TableMode.SHELVED:
             self.header.append("Remaining")
 
@@ -92,6 +97,13 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         self. identifier_col = 4
         self.shelve_time_col = 5
 
+        # Pririty is given by bars
+        self.priority_symbol = {
+            Priority.LOW: "\u258D",
+            Priority.MEDIUM: "\u258D\u258D",
+            Priority.HIGH: "\u258D\u258D\u258D",
+            Priority.CRITICAL: "\u258D\u258D\u258D\u258D",  
+        }
 
         # Set to True when the GUI is paused i.e. the table must not be update
         # and the alarms saved in a temporary buffer until resumed
@@ -127,6 +139,29 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         alarm=Alarm.fromString(ias_value.value)
         return alarm.alarmState
 
+    def headerData(self, section, orientation, role):
+        if orientation != Qt.Horizontal:
+            return None
+
+        if role == Qt.ItemDataRole.DisplayRole and orientation==Qt.Orientation.Horizontal:
+            return self.header[section]
+        elif role == Qt.ToolTipRole:
+            match section:
+                case self.state_col:
+                    return "Alarm state"
+                case self.ack_col:
+                    return "Acknowledgement state"
+                case self.validity_col:
+                    return "Quality"
+                case self.priority_col:
+                    return "Priority"
+                case self.identifier_col:
+                    return "Identifier"
+                case self.shelve_time_col:
+                    return "Remaining shelve time"
+
+        return None
+
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         # See below for the nested-list data structure.
         # .row() indexes into the outer list,
@@ -139,12 +174,12 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         if role == Qt.ItemDataRole.DisplayRole:
             if index.column() == self.state_col: # SET: set icon in DecorationRole
                 return # "SET" if alarmState.is_set() else "UNSET"
-            elif index.column()==self.ack_col: #ACK
-                return "ACK" if alarmState.is_acked() else "UNACK"
-            elif index.column()==self.validity_col: # VALIDITY
-                return "GOOD" if validity==Validity.RELIABLE else "BAD"
+            elif index.column()==self.ack_col: #ACK: set icon in DecorationRole
+                return 
+            elif index.column()==self.validity_col: # VALIDITY: set icon in DecorationRole
+                return
             elif index.column()==self.priority_col: # PRIORITY
-                return priority.name
+                return self.priority_symbol[priority]
             elif index.column()==self.identifier_col: # TAG/ID
                 iasio = self.iasios.get(ias_value_in_row.id) if self.iasios else None
                 if iasio is not None:
@@ -159,9 +194,19 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         elif role == Qt.DecorationRole:
             if index.column()==self.state_col: # SET
                 return self.alarm_set_icon if alarmState.is_set() else self.alarm_clear_icon
+            elif index.column()==self.ack_col:
+                return self.alarm_acked_icon if alarmState.is_acked() else self.alarm_new_icon
+            elif index.column()==self.validity_col:
+                return self.quality_good_icon if validity==Validity.RELIABLE else self.quality_bad_icon
         elif role == Qt.BackgroundRole:
             # Do not set background color when icon is shown
             if index.column()==self.state_col:
+                return
+            elif index.column()==self.ack_col:
+                return
+            elif index.column()==self.validity_col:
+                return
+            elif index.column()==self.priority_col:
                 return
             # If the alarm is not set then colors do not depend on priority
             if not alarmState.is_set():
@@ -203,11 +248,7 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         # The following takes the first sub-list, and returns
         # the length (only works if all rows are an equal length)
         return len(self.header)
-
-    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if role == Qt.ItemDataRole.DisplayRole and orientation==Qt.Orientation.Horizontal:
-            return self.header[section]
-
+        
     def iasValueFromBsdb(self, iasValue: IasValue):
         """
         Gets alarms from the BSDB and add them to the model

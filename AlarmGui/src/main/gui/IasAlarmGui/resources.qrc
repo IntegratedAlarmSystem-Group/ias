@@ -11,5 +11,8 @@
     <file alias="tick.png">icons/tick.png</file>
     <file alias="alarm_clear.png">icons/status-offline.png</file>
     <file alias="alarm_set.png">icons/exclamation.png</file>
+    <file alias="alarm_new.png">icons/bell.png</file>
+    <file alias="quality_good.png">icons/network-status.png</file>
+    <file alias="quality_bad.png">icons/network.png</file>
   </qresource>
 </RCC>
