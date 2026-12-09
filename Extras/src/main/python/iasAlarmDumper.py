@@ -117,7 +117,7 @@ def format_alarm(ias_value, use_color: bool = True, long_format: bool = False,
                 set_clear_part = set_clear
             ack_part = f"{BOLD}{ack}{RESET}" if not alarm.alarmState.is_acked() else ack
             colored_inner = (f"{ack_part} {set_clear_part} "
-                             f"{p_color}{alarm.priority.name}{RESET}")
+                             f"{p_color}{prio_str}{RESET}")
             padding = " " * (len(middle_padded) - len(middle))
             line = (f"{ts_with_rel} "
                     f"{colored_inner}{padding} "
@@ -198,6 +198,12 @@ class AlarmDumperListener(IasValueListener):
         if self._filter_priority is not None and alarm.priority != self._filter_priority:
             return
         if self._filter_ack is not None and alarm.alarmState.is_acked() != self._filter_ack:
+            return
+
+        # Bail out if the max was already reached: the poll thread can deliver
+        # one more alarm after termination_event is set and before the consumer
+        # is closed, and it must not print beyond the requested max.
+        if self._max_messages > 0 and self.get_alarms_processed() >= self._max_messages:
             return
 
         with self._mutex:

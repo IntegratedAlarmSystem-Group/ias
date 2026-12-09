@@ -154,6 +154,34 @@ class TestFormatAlarm:
         id_col_clear = line_clear.rindex(" V")
         assert id_col_set == id_col_clear
 
+    def test_long_colored_alignment_across_priorities(self):
+        from iasAlarmDumper import format_alarm
+        # Build alarm values with different priorities (LOW=3 chars, CRITICAL=8 chars)
+        low_json = (
+            '{"value":"SET_UNACK:LOW",'
+            '"readFromBsdbTStamp":"2026-12-08T10:00:00.0",'
+            '"productionTStamp":"2026-12-08T09:59:59.0",'
+            '"mode":"OPERATIONAL","iasValidity":"RELIABLE",'
+            '"fullRunningId":"(Sys:S)@(Pl:P)@(C:C)@(V:IASIO)",'
+            '"valueType":"ALARM"}'
+        )
+        crit_json = (
+            '{"value":"SET_UNACK:CRITICAL",'
+            '"readFromBsdbTStamp":"2026-12-08T10:00:00.0",'
+            '"productionTStamp":"2026-12-08T09:59:59.0",'
+            '"mode":"OPERATIONAL","iasValidity":"RELIABLE",'
+            '"fullRunningId":"(Sys:S)@(Pl:P)@(C:C)@(V:IASIO)",'
+            '"valueType":"ALARM"}'
+        )
+        line_low = format_alarm(_make_ias_value(low_json), use_color=True, long_format=True)
+        line_crit = format_alarm(_make_ias_value(crit_json), use_color=True, long_format=True)
+        # Strip ANSI codes to compare the actual column position of the ID
+        import re
+        ansi = re.compile(r"\033\[[0-9;]*m")
+        plain_low = ansi.sub("", line_low)
+        plain_crit = ansi.sub("", line_crit)
+        assert plain_low.index("(Sys:S)") == plain_crit.index("(Sys:S)")
+
     def test_reliable_shows_space(self):
         from iasAlarmDumper import format_alarm
         ias_value = _make_ias_value(ALARM_JSON)
