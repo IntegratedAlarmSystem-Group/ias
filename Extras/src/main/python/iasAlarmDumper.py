@@ -23,6 +23,7 @@ from IasBasicTypes.IasType import IASType
 from IasBasicTypes.Priority import Priority
 from IasKafkaUtils.IaskafkaHelper import IasKafkaHelper
 from IasKafkaUtils.KafkaValueConsumer import KafkaValueConsumer, IasValueListener
+from IasCdb.CdbReader import CdbReader
 
 # ANSI color codes
 RESET = "\033[0m"
@@ -61,7 +62,8 @@ def get_state_str(state: AlarmState) -> str:
     return f"{set_clear} {ack}"
 
 
-def format_alarm(ias_value, use_color: bool = True, long_format: bool = False) -> str:
+def format_alarm(ias_value, use_color: bool = True, long_format: bool = False,
+                 iasios_map: dict = None) -> str:
     """
     Format an IasValue with ALARM type into a readable one-line string.
 
@@ -72,6 +74,9 @@ def format_alarm(ias_value, use_color: bool = True, long_format: bool = False) -
     :param use_color: if True, apply ANSI color codes
     :param long_format: if True, show full timestamp and fullRunningId;
                         if False, show only the time part and the short id
+    :param iasios_map: optional dict mapping IASIO id to IasioDao; if provided
+                       and the alarm's short id is found, the tag (or id) from
+                       the CDB is displayed instead of the raw short id
     :return: the formatted string
     """
     alarm = Alarm.fromString(ias_value.value)
@@ -84,6 +89,8 @@ def format_alarm(ias_value, use_color: bool = True, long_format: bool = False) -
         ts = timestamp.ljust(26)
     else:
         ident = ias_value.id
+        if iasios_map and ias_value.id in iasios_map:
+            ident = iasios_map[ias_value.id].get_tag_to_display()
         if "T" in timestamp:
             ts = timestamp.split("T")[1]
         else:
@@ -152,7 +159,8 @@ class AlarmDumperListener(IasValueListener):
                  filter_set: bool = None,
                  filter_priority: Priority = None,
                  filter_ack: bool = None,
-                 long_format: bool = False):
+                 long_format: bool = False,
+                 iasios_map: dict = None):
         """
         Constructor.
 
@@ -162,6 +170,7 @@ class AlarmDumperListener(IasValueListener):
         :param filter_priority: if not None, only print alarms with this priority
         :param filter_ack: if True, only ACKed; if False, only NACKed; if None, no filter
         :param long_format: True to show full timestamp and fullRunningId
+        :param iasios_map: optional dict mapping IASIO id to IasioDao for tag display
         """
         self._use_color = use_color
         self._max_messages = max_messages
@@ -169,6 +178,7 @@ class AlarmDumperListener(IasValueListener):
         self._filter_priority = filter_priority
         self._filter_ack = filter_ack
         self._long_format = long_format
+        self._iasios_map = iasios_map
         self._alarms_processed = 0
         self._mutex = Lock()
 
@@ -192,7 +202,7 @@ class AlarmDumperListener(IasValueListener):
 
         with self._mutex:
             self._alarms_processed += 1
-            print(format_alarm(ias_value, self._use_color, self._long_format))
+            print(format_alarm(ias_value, self._use_color, self._long_format, self._iasios_map))
             sys.stdout.flush()
             if self._max_messages > 0 and self._alarms_processed >= self._max_messages:
                 termination_event.set()
@@ -345,13 +355,22 @@ def main() -> int:
     filter_priority = Priority.value_of(args.priority) if args.priority else None
     filter_ack = None if args.ack is None else (args.ack == 'ack')
 
+    # Load IASIO definitions from the CDB to display tags instead of raw short ids.
+    # Only needed in short format: long format prints the full running id (frid)
+    # directly, so the IASIO tag lookup is not used.
+    iasios_map = None
+    if args.jCdb and not args.long:
+        reader = CdbReader(args.jCdb)
+        iasios_map = {iasio.id: iasio for iasio in reader.get_iasios()}
+
     listener = AlarmDumperListener(
         use_color=use_color,
         max_messages=args.max_messages,
         filter_set=filter_set,
         filter_priority=filter_priority,
         filter_ack=filter_ack,
-        long_format=args.long)
+        long_format=args.long,
+        iasios_map=iasios_map)
 
     bsdb_url = IasKafkaHelper.get_bsdb_url(args.kafkabrokers, args.jCdb)
 

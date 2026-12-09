@@ -279,6 +279,47 @@ class TestAlarmDumperListener:
         termination_event.clear()
 
 
+class TestFormatAlarmWithIasiosMap:
+
+    def test_short_format_shows_tag_from_cdb(self):
+        from iasAlarmDumper import format_alarm
+        ias_value = _make_ias_value(ALARM_JSON)
+        iasios_map = {"V": MagicMock(get_tag_to_display=MagicMock(return_value="MyTag"))}
+        result = format_alarm(ias_value, use_color=False, long_format=False, iasios_map=iasios_map)
+        assert "MyTag" in result
+        assert " V" not in result.split("MyTag")[0]  # raw id not shown
+
+    def test_short_format_falls_back_to_id_when_not_in_map(self):
+        from iasAlarmDumper import format_alarm
+        ias_value = _make_ias_value(ALARM_JSON)
+        iasios_map = {"OTHER": MagicMock(get_tag_to_display=MagicMock(return_value="OtherTag"))}
+        result = format_alarm(ias_value, use_color=False, long_format=False, iasios_map=iasios_map)
+        assert " V" in result
+
+    def test_short_format_no_map_shows_raw_id(self):
+        from iasAlarmDumper import format_alarm
+        ias_value = _make_ias_value(ALARM_JSON)
+        result = format_alarm(ias_value, use_color=False, long_format=False, iasios_map=None)
+        assert " V" in result
+
+    def test_long_format_ignores_iasios_map(self):
+        from iasAlarmDumper import format_alarm
+        ias_value = _make_ias_value(ALARM_JSON)
+        iasios_map = {"V": MagicMock(get_tag_to_display=MagicMock(return_value="MyTag"))}
+        result = format_alarm(ias_value, use_color=False, long_format=True, iasios_map=iasios_map)
+        # Long format always shows full frid, not the tag
+        assert "(Sys:S)@(Pl:P)@(C:C)@(V:IASIO)" in result
+
+    def test_listener_passes_iasios_map(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        ias_value = _make_ias_value(ALARM_JSON)
+        iasios_map = {"V": MagicMock(get_tag_to_display=MagicMock(return_value="TaggedAlarm"))}
+        listener = AlarmDumperListener(use_color=False, max_messages=0, iasios_map=iasios_map)
+        listener.iasValueReceived(ias_value)
+        captured = capsys.readouterr()
+        assert "TaggedAlarm" in captured.out
+
+
 class TestResolveColor:
 
     def test_on_returns_true(self):
