@@ -17,6 +17,7 @@ from IasBasicTypes.Alarm import Alarm
 from IasBasicTypes.AlarmState import AlarmState
 from IasBasicTypes.Priority import Priority
 from IasBasicTypes.IasType import IASType
+from iasAlarmDumper import RESET
 
 
 ALARM_JSON = (
@@ -44,6 +45,46 @@ NON_ALARM_JSON = (
     '"mode":"OPERATIONAL","iasValidity":"RELIABLE",'
     '"fullRunningId":"(Sys:S)@(Pl:P)@(C:C)@(V:IASIO)",'
     '"valueType":"LONG"}'
+)
+
+# Same alarm as ALARM_JSON but with a later production timestamp (only the time changed)
+ALARM_JSON_LATER_TS = (
+    '{"value":"SET_UNACK:CRITICAL",'
+    '"readFromBsdbTStamp":"2026-12-08T10:00:05.0",'
+    '"productionTStamp":"2026-12-08T09:59:59.5",'
+    '"mode":"OPERATIONAL","iasValidity":"RELIABLE",'
+    '"fullRunningId":"(Sys:S)@(Pl:P)@(C:C)@(V:IASIO)",'
+    '"valueType":"ALARM"}'
+)
+
+# Same frid/state as ALARM_JSON but a different priority (priority changed)
+ALARM_JSON_HIGH = (
+    '{"value":"SET_UNACK:HIGH",'
+    '"readFromBsdbTStamp":"2026-12-08T10:00:00.0",'
+    '"productionTStamp":"2026-12-08T09:59:59.0",'
+    '"mode":"OPERATIONAL","iasValidity":"RELIABLE",'
+    '"fullRunningId":"(Sys:S)@(Pl:P)@(C:C)@(V:IASIO)",'
+    '"valueType":"ALARM"}'
+)
+
+# Same frid as ALARM_JSON but UNRELIABLE validity (validity changed)
+ALARM_JSON_UNRELIABLE = (
+    '{"value":"SET_UNACK:CRITICAL",'
+    '"readFromBsdbTStamp":"2026-12-08T10:00:00.0",'
+    '"productionTStamp":"2026-12-08T09:59:59.0",'
+    '"mode":"OPERATIONAL","iasValidity":"UNRELIABLE",'
+    '"fullRunningId":"(Sys:S)@(Pl:P)@(C:C)@(V:IASIO)",'
+    '"valueType":"ALARM"}'
+)
+
+# A different alarm (different frid) so it is tracked separately
+ALARM_JSON_OTHER_FRID = (
+    '{"value":"SET_UNACK:CRITICAL",'
+    '"readFromBsdbTStamp":"2026-12-08T10:00:00.0",'
+    '"productionTStamp":"2026-12-08T09:59:59.0",'
+    '"mode":"OPERATIONAL","iasValidity":"RELIABLE",'
+    '"fullRunningId":"(Sys:S)@(Pl:P)@(C:C)@(W:IASIO)",'
+    '"valueType":"ALARM"}'
 )
 
 
@@ -203,6 +244,30 @@ class TestFormatAlarm:
         result = format_alarm(ias_value, use_color=False, long_format=False)
         assert "09:59:59.0   ?" in result
 
+    def test_clear_short_id_is_green(self):
+        from iasAlarmDumper import format_alarm, GREEN
+        ias_value = _make_ias_value(CLEAR_ALARM_JSON)
+        result = format_alarm(ias_value, use_color=True, long_format=False)
+        assert f"{GREEN}V{RESET}" in result
+
+    def test_clear_long_frid_is_green(self):
+        from iasAlarmDumper import format_alarm, GREEN
+        ias_value = _make_ias_value(CLEAR_ALARM_JSON)
+        result = format_alarm(ias_value, use_color=True, long_format=True)
+        assert f"{GREEN}(Sys:S)@(Pl:P)@(C:C)@(V:IASIO){RESET}" in result
+
+    def test_set_short_id_is_not_green(self):
+        from iasAlarmDumper import format_alarm, GREEN
+        ias_value = _make_ias_value(ALARM_JSON)
+        result = format_alarm(ias_value, use_color=True, long_format=False)
+        assert f"{GREEN}V{RESET}" not in result
+
+    def test_set_long_frid_is_not_green(self):
+        from iasAlarmDumper import format_alarm, GREEN
+        ias_value = _make_ias_value(ALARM_JSON)
+        result = format_alarm(ias_value, use_color=True, long_format=True)
+        assert f"{GREEN}(Sys:S)@(Pl:P)@(C:C)@(V:IASIO){RESET}" not in result
+
 
 class TestAlarmDumperListener:
 
@@ -346,6 +411,94 @@ class TestFormatAlarmWithIasiosMap:
         listener.iasValueReceived(ias_value)
         captured = capsys.readouterr()
         assert "TaggedAlarm" in captured.out
+
+
+class TestAlarmChangeSignature:
+
+    def test_signature_ignores_timestamp(self):
+        from iasAlarmDumper import alarm_change_signature
+        v1 = _make_ias_value(ALARM_JSON)
+        v2 = _make_ias_value(ALARM_JSON_LATER_TS)
+        assert alarm_change_signature(v1) == alarm_change_signature(v2)
+
+    def test_signature_detects_priority_change(self):
+        from iasAlarmDumper import alarm_change_signature
+        v1 = _make_ias_value(ALARM_JSON)
+        v2 = _make_ias_value(ALARM_JSON_HIGH)
+        assert alarm_change_signature(v1) != alarm_change_signature(v2)
+
+    def test_signature_detects_validity_change(self):
+        from iasAlarmDumper import alarm_change_signature
+        v1 = _make_ias_value(ALARM_JSON)
+        v2 = _make_ias_value(ALARM_JSON_UNRELIABLE)
+        assert alarm_change_signature(v1) != alarm_change_signature(v2)
+
+
+class TestOnchange:
+
+    def test_repeated_alarm_printed_once(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        listener = AlarmDumperListener(use_color=False, max_messages=0, onchange=True)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        assert listener.get_alarms_processed() == 1
+
+    def test_later_timestamp_is_not_a_change(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        listener = AlarmDumperListener(use_color=False, max_messages=0, onchange=True)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON_LATER_TS))
+        assert listener.get_alarms_processed() == 1
+
+    def test_priority_change_is_printed(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        listener = AlarmDumperListener(use_color=False, max_messages=0, onchange=True)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON_HIGH))
+        assert listener.get_alarms_processed() == 2
+
+    def test_validity_change_is_printed(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        listener = AlarmDumperListener(use_color=False, max_messages=0, onchange=True)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON_UNRELIABLE))
+        assert listener.get_alarms_processed() == 2
+
+    def test_different_frids_tracked_separately(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        listener = AlarmDumperListener(use_color=False, max_messages=0, onchange=True)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON_OTHER_FRID))
+        assert listener.get_alarms_processed() == 2
+
+    def test_same_frid_reappears_after_state_change(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        listener = AlarmDumperListener(use_color=False, max_messages=0, onchange=True)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))       # SET
+        listener.iasValueReceived(_make_ias_value(CLEAR_ALARM_JSON))  # CLEAR
+        assert listener.get_alarms_processed() == 2
+
+    def test_without_onchange_prints_every_time(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        listener = AlarmDumperListener(use_color=False, max_messages=0, onchange=False)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        assert listener.get_alarms_processed() == 2
+
+    def test_max_messages_counts_only_printed_changes(self, capsys):
+        from iasAlarmDumper import AlarmDumperListener
+        from iasAlarmDumper import termination_event
+        termination_event.clear()
+        listener = AlarmDumperListener(use_color=False, max_messages=1, onchange=True)
+        # First alarm: printed (count 1, reaches max, sets termination)
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON))
+        assert listener.get_alarms_processed() == 1
+        assert termination_event.is_set()
+        termination_event.clear()
+        # An unchanged retransmission must NOT be counted nor printed,
+        # even though it arrives after the max was reached.
+        listener.iasValueReceived(_make_ias_value(ALARM_JSON_LATER_TS))
+        assert listener.get_alarms_processed() == 1
 
 
 class TestResolveColor:
