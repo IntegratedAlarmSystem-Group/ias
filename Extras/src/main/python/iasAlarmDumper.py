@@ -30,6 +30,7 @@ RESET = "\033[0m"
 BOLD = "\033[1m"
 RED = "\033[31m"
 YELLOW = "\033[33m"
+GREEN = "\033[32m"
 ORANGE = "\033[38;5;208m"
 
 
@@ -110,18 +111,23 @@ def format_alarm(ias_value, use_color: bool = True, long_format: bool = False,
         middle_padded = middle.ljust(22)
 
         if use_color:
-            p_color = get_priority_color(alarm.priority)
             if alarm.alarmState.is_set():
+                p_color = get_priority_color(alarm.priority)
                 set_clear_part = f"{p_color}{BOLD}{set_clear}{RESET}"
+                id_part = f"{p_color}{ident}{RESET}"
             else:
                 set_clear_part = set_clear
+                id_part = f"{GREEN}{ident}{RESET}"
             ack_part = f"{BOLD}{ack}{RESET}" if not alarm.alarmState.is_acked() else ack
-            colored_inner = (f"{ack_part} {set_clear_part} "
-                             f"{p_color}{prio_str}{RESET}")
+            if alarm.alarmState.is_set():
+                prio_part = f"{p_color}{prio_str}{RESET}"
+            else:
+                prio_part = prio_str
+            colored_inner = f"{ack_part} {set_clear_part} {prio_part}"
             padding = " " * (len(middle_padded) - len(middle))
             line = (f"{ts_with_rel} "
                     f"{colored_inner}{padding} "
-                    f"{p_color}{ident}{RESET}")
+                    f"{id_part}")
         else:
             line = (f"{ts_with_rel} "
                     f"{middle_padded} "
@@ -132,22 +138,45 @@ def format_alarm(ias_value, use_color: bool = True, long_format: bool = False,
         middle_padded = middle.ljust(11)
 
         if use_color:
-            p_color = get_priority_color(alarm.priority)
             if alarm.alarmState.is_set():
+                p_color = get_priority_color(alarm.priority)
                 set_clear_part = f"{p_color}{BOLD}{set_clear}{RESET}"
+                id_part = f"{p_color}{ident}{RESET}"
             else:
                 set_clear_part = set_clear
+                id_part = f"{GREEN}{ident}{RESET}"
             ack_part = f"{BOLD}{ack}{RESET}" if not alarm.alarmState.is_acked() else ack
             colored_inner = f"{ack_part} {set_clear_part}"
             padding = " " * (len(middle_padded) - len(middle))
             line = (f"{ts_with_rel} "
                     f"{colored_inner}{padding} "
-                    f"{p_color}{ident}{RESET}")
+                    f"{id_part}")
         else:
             line = (f"{ts_with_rel} "
                     f"{middle_padded} "
                     f"{ident}")
     return line
+
+
+def alarm_change_signature(ias_value) -> tuple:
+    """
+    Return a tuple describing the displayed fields of an alarm, used to
+    detect whether an alarm has changed since it was last printed.
+
+    The signature covers: SET/CLEAR state, ACK/NACK, priority, and validity.
+    The production timestamp is intentionally excluded so that a re-transmission
+    of the same alarm at a later time is not treated as a change.
+
+    :param ias_value: the IasValue with ALARM type
+    :return: a tuple (is_set, is_acked, priority_name, validity_str)
+    """
+    alarm = Alarm.fromString(ias_value.value)
+    return (
+        alarm.alarmState.is_set(),
+        alarm.alarmState.is_acked(),
+        alarm.priority.name,
+        ias_value.iasValidityStr,
+    )
 
 
 class AlarmDumperListener(IasValueListener):
@@ -160,7 +189,8 @@ class AlarmDumperListener(IasValueListener):
                  filter_priority: Priority = None,
                  filter_ack: bool = None,
                  long_format: bool = False,
-                 iasios_map: dict = None):
+                 iasios_map: dict = None,
+                 onchange: bool = False):
         """
         Constructor.
 
@@ -171,6 +201,9 @@ class AlarmDumperListener(IasValueListener):
         :param filter_ack: if True, only ACKed; if False, only NACKed; if None, no filter
         :param long_format: True to show full timestamp and fullRunningId
         :param iasios_map: optional dict mapping IASIO id to IasioDao for tag display
+        :param onchange: if True, print an alarm only when its displayed fields
+                         (SET/CLEAR, ACK/NACK, priority, validity) change;
+                         the timestamp is not considered a change
         """
         self._use_color = use_color
         self._max_messages = max_messages
@@ -179,7 +212,9 @@ class AlarmDumperListener(IasValueListener):
         self._filter_ack = filter_ack
         self._long_format = long_format
         self._iasios_map = iasios_map
+        self._onchange = onchange
         self._alarms_processed = 0
+        self._last_signatures: dict = {}
         self._mutex = Lock()
 
     def iasValueReceived(self, ias_value) -> None:
@@ -205,6 +240,14 @@ class AlarmDumperListener(IasValueListener):
         # is closed, and it must not print beyond the requested max.
         if self._max_messages > 0 and self.get_alarms_processed() >= self._max_messages:
             return
+
+        if self._onchange:
+            signature = alarm_change_signature(ias_value)
+            frid = ias_value.fullRunningId
+            with self._mutex:
+                if self._last_signatures.get(frid) == signature:
+                    return
+                self._last_signatures[frid] = signature
 
         with self._mutex:
             self._alarms_processed += 1
@@ -307,6 +350,14 @@ def parse_args() -> argparse.Namespace:
         default=False,
         required=False)
     parser.add_argument(
+        '-o', '--onchange',
+        help='Print an alarm only when one of its displayed fields changes '
+             '(SET/CLEAR, ACK/NACK, priority, validity). The timestamp is not '
+             'considered a change. (default: print every alarm received)',
+        action='store_true',
+        default=False,
+        required=False)
+    parser.add_argument(
         '-lf', '--logLevelFile',
         help='Logging level for the file logger (default: info)',
         action='store',
@@ -376,7 +427,8 @@ def main() -> int:
         filter_priority=filter_priority,
         filter_ack=filter_ack,
         long_format=args.long,
-        iasios_map=iasios_map)
+        iasios_map=iasios_map,
+        onchange=args.onchange)
 
     bsdb_url = IasKafkaHelper.get_bsdb_url(args.kafkabrokers, args.jCdb)
 
