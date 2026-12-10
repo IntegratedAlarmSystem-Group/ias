@@ -7,7 +7,7 @@ Architecture (Worklog-371):
   (AlarmSortingProxy) whose lessThan() defines the displayed order. The view
   enables sorting (setSortingEnabled) and starts the sort once the proxy is
   attached; setDynamicSortFilter re-sorts on every model change.
-    * ACTIVE table:  SET alarms on top, CLEAR alarms at the bottom.
+    * ACTIVE table:  top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
     * SHELVED table: alarms with the lowest remaining shelve time on top.
 - The shelf manager ticks once per second (shelf_time_ticked); the shelved model
   forwards that to a dataChanged (refresh_shelve_column) which refreshes the
@@ -120,7 +120,8 @@ def test_model_keeps_arrival_order():
 
 
 def test_active_view_sorted_set_first():
-    """The view must present SET alarms on top, CLEAR alarms at the bottom."""
+    """The view must present the SET group (SET/UNACK, SET/ACK) above the
+    CLEAR group (CLEAR/UNACK, CLEAR/ACK)."""
     _ensure_app()
     table = _Table(TableMode.ACTIVE, AlarmShelfManager())
 
@@ -141,18 +142,20 @@ def test_active_view_resorts_on_state_change():
     table = _Table(TableMode.ACTIVE, AlarmShelfManager())
 
     table.model.received_alarms = [
-        _make_alarm("c1", "CLEAR_ACK"),
+        _make_alarm("c1", "CLEAR_UNACK"),
         _make_alarm("c2", "SET_UNACK"),
     ]
     table.model.flush_alarms()
     table.pump()
-    assert table.display_ids()[0] == "c2", f"SET alarm should be on top, got {table.display_ids()}"
+    # SET/UNACK (c2) on top, then CLEAR/UNACK (c1).
+    assert table.display_ids() == ["c2", "c1"], f"got {table.display_ids()}"
 
-    # c1 CLEAR -> SET. The model updates in place; the proxy re-sorts.
-    table.model.received_alarms = [_make_alarm("c1", "SET_UNACK")]
+    # c1 CLEAR/UNACK -> SET/ACK. The model updates in place; the proxy re-sorts:
+    # the SET/ACK row drops below the SET/UNACK row.
+    table.model.received_alarms = [_make_alarm("c1", "SET_ACK")]
     table.model.flush_alarms()
     table.pump()
-    assert set(table.display_ids()) == {"c1", "c2"}, f"expected both alarms, got {table.display_ids()}"
+    assert table.display_ids() == ["c2", "c1"], f"SET/UNACK then SET/ACK, got {table.display_ids()}"
 
 
 def test_shelved_view_sorted_lowest_remaining_first():
@@ -240,6 +243,23 @@ def test_reorder_is_per_instance():
     active_table.model.alarms.reverse()
     assert [a.id for a in shelved_table.model.alarms] == before, \
         "re-ordering the active table's list must not affect the shelved table"
+
+
+def test_active_view_sorted_by_state_and_ack():
+    """The view must present: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    # Deliberately shuffled arrival order to prove the proxy defines the display.
+    for aid, state in [("a1", "CLEAR_ACK"), ("a2", "SET_ACK"),
+                       ("a3", "SET_UNACK"), ("a4", "CLEAR_UNACK")]:
+        table.model.received_alarms = [_make_alarm(aid, state)]
+        table.model.flush_alarms()
+        table.pump()
+
+    display = table.display_ids()
+    assert display == ["a3", "a2", "a4", "a1"], \
+        f"expected SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK; got {display}"
 
 
 def test_view_resolves_rows_to_correct_alarm():

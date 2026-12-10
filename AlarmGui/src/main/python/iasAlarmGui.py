@@ -90,7 +90,8 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         self.active_table_model = AlarmTableModel(self.ui.alarmTable, self.alarm_shelve_manager, TableMode.ACTIVE, self.iasios)
         # The view is bound to a sorting proxy, not the model directly. The
         # model keeps alarms in arrival order; the proxy produces the displayed
-        # order (SET on top for the active table) by sorting its row mapping.
+        # order (SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK for the active
+        # table) by sorting its row mapping.
         self.active_table_proxy = AlarmSortingProxy(TableMode.ACTIVE, self)
         self.active_table_proxy.setSourceModel(self.active_table_model)
         self.active_table_model.proxy = self.active_table_proxy
