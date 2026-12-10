@@ -7,5 +7,10 @@
     ],
     "templatedInputs": [],
     "transferFunctionID": "org.eso.ias.tranfer.BoolToAlarm",
-    "props": []
+    "props": [
+        {
+            "name": "org.eso.ias.tf.booltoalarm.priority",
+            "value": "HIGH"
+        }
+    ]
 }
