@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt, QSortFilterProxyModel, QModelIndex
 
 from IasAlarmGui.AlarmTableModel import TableMode
 from IasBasicTypes.IasValue import IasValue
+from IasBasicTypes.Priority import Priority
 
 class AlarmGuiTableView(QTableView):
     """"
@@ -89,7 +90,8 @@ class AlarmSortingProxy(QSortFilterProxyModel):
     its own. This proxy produces the displayed order by overriding lessThan,
     which is used to sort the proxy->source row mapping:
 
-    - ACTIVE table:  top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
+    - ACTIVE table:  top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK;
+      within each of the four groups, by priority: CRITICAL, HIGH, MEDIUM, LOW.
     - SHELVED table: alarms with the lowest remaining shelve time on top.
 
     The view enables sorting (setSortingEnabled) and, once the proxy is set as
@@ -144,8 +146,9 @@ class AlarmSortingProxy(QSortFilterProxyModel):
         (smaller key = top row). To change the sorting, change what this method
         returns (see the class docstring for direction and multi-level examples).
 
-        ACTIVE: delegates to _default_active_key — ranks 0-3 giving top to
-        bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
+        ACTIVE: delegates to _default_active_key — ranks 0-11 giving top to
+        bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK, and within each
+        group by priority CRITICAL, HIGH, MEDIUM, LOW.
         SHELVED: the remaining shelve seconds (lowest on top).
         """
         model = self.sourceModel()
@@ -154,8 +157,18 @@ class AlarmSortingProxy(QSortFilterProxyModel):
             return model.shelf_manager.get_remaining_seconds(alarm.id)
         return self._default_active_key(model, alarm)
 
-    @staticmethod
-    def _default_active_key(model, alarm: IasValue) -> int:
+    # Priority order within a state/ack group: CRITICAL, HIGH, MEDIUM, LOW.
+    # The Priority value (LOW=0, MEDIUM=1, HIGH=2, CRITICAL=3) is inverted so
+    # that CRITICAL (the most severe) sorts first (smallest rank).
+    _PRIORITY_RANK = {
+        Priority.CRITICAL: 0,
+        Priority.HIGH: 1,
+        Priority.MEDIUM: 2,
+        Priority.LOW: 3,
+    }
+
+    @classmethod
+    def _default_active_key(cls, model, alarm: IasValue) -> int:
         """
         Default sort key for a row of the ACTIVE table.
 
@@ -163,12 +176,16 @@ class AlarmSortingProxy(QSortFilterProxyModel):
         one place (and so a user-selectable ordering can be added later by
         branching in _key without touching the delegating code).
 
-        Top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
+        Top to bottom, flat rank 0-15:
+          SET/UNACK:  CRITICAL=0, HIGH=1, MEDIUM=2, LOW=3
+          SET/ACK:    CRITICAL=4, HIGH=5, MEDIUM=6, LOW=7
+          CLEAR/UNACK: CRITICAL=8, HIGH=9, MEDIUM=10, LOW=11
+          CLEAR/ACK:   CRITICAL=12, HIGH=13, MEDIUM=14, LOW=15
 
         Returns:
-            the rank of the (state, ack) combination, 0-3, compared ascending
+            the rank of the (state, ack, priority) combination, compared ascending
         """
         state = model.get_state(alarm)
-        if state.is_set():
-            return 0 if not state.is_acked() else 1
-        return 2 if not state.is_acked() else 3
+        state_rank = 0 if state.is_set() else 2
+        state_rank += 0 if not state.is_acked() else 1
+        return (state_rank * 4) + cls._PRIORITY_RANK[model.get_priority(alarm)]

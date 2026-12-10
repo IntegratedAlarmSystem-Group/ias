@@ -7,7 +7,8 @@ Architecture (Worklog-371):
   (AlarmSortingProxy) whose lessThan() defines the displayed order. The view
   enables sorting (setSortingEnabled) and starts the sort once the proxy is
   attached; setDynamicSortFilter re-sorts on every model change.
-    * ACTIVE table:  top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
+    * ACTIVE table:  top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK;
+      within each group by priority: CRITICAL, HIGH, MEDIUM, LOW.
     * SHELVED table: alarms with the lowest remaining shelve time on top.
 - The shelf manager ticks once per second (shelf_time_ticked); the shelved model
   forwards that to a dataChanged (refresh_shelve_column) which refreshes the
@@ -260,6 +261,30 @@ def test_active_view_sorted_by_state_and_ack():
     display = table.display_ids()
     assert display == ["a3", "a2", "a4", "a1"], \
         f"expected SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK; got {display}"
+
+
+def test_active_view_sorted_by_priority_within_group():
+    """Within each state/ack group, CRITICAL, HIGH, MEDIUM, LOW must follow."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    # All four in the SET/UNACK group, priorities shuffled; plus two other
+    # groups to prove the group order still wins over priority.
+    table.model.received_alarms = [
+        _make_alarm("p1", "SET_UNACK", "LOW"),
+        _make_alarm("p2", "SET_UNACK", "CRITICAL"),
+        _make_alarm("p3", "SET_UNACK", "MEDIUM"),
+        _make_alarm("p4", "SET_UNACK", "HIGH"),
+        _make_alarm("c1", "CLEAR_ACK", "CRITICAL"),
+        _make_alarm("c2", "SET_ACK", "LOW"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    display = table.display_ids()
+    # SET/UNACK group first, CRITICAL..LOW inside it; then SET/ACK, then CLEAR.
+    assert display == ["p2", "p4", "p3", "p1", "c2", "c1"], \
+        f"expected priority order within groups; got {display}"
 
 
 def test_view_resolves_rows_to_correct_alarm():
