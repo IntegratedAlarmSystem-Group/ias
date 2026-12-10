@@ -1,0 +1,263 @@
+"""
+Unit tests for the default sorting of the AlarmGui alarm tables.
+
+Architecture (Worklog-371):
+- The AlarmTableModel keeps its alarms in ARRIVAL order and does NOT sort itself.
+- The view (AlarmGuiTableView) is bound to a QSortFilterProxyModel
+  (AlarmSortingProxy) whose lessThan() defines the displayed order. The view
+  enables sorting (setSortingEnabled) and starts the sort once the proxy is
+  attached; setDynamicSortFilter re-sorts on every model change.
+    * ACTIVE table:  SET alarms on top, CLEAR alarms at the bottom.
+    * SHELVED table: alarms with the lowest remaining shelve time on top.
+- The shelf manager ticks once per second (shelf_time_ticked); the shelved model
+  forwards that to a dataChanged (refresh_shelve_column) which refreshes the
+  "Remaining" column and triggers the proxy re-sort.
+
+Run headless (QT_QPA_PLATFORM=offscreen) via:  ./gradlew :AlarmGui:pytest
+"""
+
+import os
+
+# Headless Qt: must be set before any PySide6 widget is created.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from IasBasicTypes.IasValue import IasValue
+from IasBasicTypes.IasType import IASType
+
+from IasAlarmGui.AlarmTableModel import AlarmTableModel, TableMode
+from IasAlarmGui.alarm_table_view import AlarmGuiTableView, AlarmSortingProxy
+from IasAlarmGui.AlarmShelfManager import AlarmShelfManager
+
+
+def _ensure_app() -> QApplication:
+    """Return a shared QApplication (required to construct Qt models/views)."""
+    global _app
+    _app = QApplication.instance() or QApplication([])
+    return _app
+
+
+def _make_alarm(alarm_id: str, state_str: str, priority: str = "CRITICAL") -> IasValue:
+    """
+    Build an ALARM IasValue.
+
+    Args:
+        alarm_id: the IASIO id (the trailing part of the fullRunningId)
+        state_str: one of the AlarmState names, e.g. "SET_UNACK", "CLEAR_ACK"
+        priority: one of the Priority names, e.g. "CRITICAL"
+    Returns:
+        the constructed IasValue
+    """
+    full_running_id = f"alarm@({alarm_id}:IASIO)"
+    return IasValue(
+        value=f"{state_str}:{priority}",
+        valueType=IASType.ALARM,
+        fullRunningId=full_running_id,
+        mode="OPERATIONAL",
+        iasValidity="RELIABLE",
+    )
+
+
+def _model(mode: TableMode, shelf_manager: AlarmShelfManager) -> AlarmTableModel:
+    """Construct a model without a real view (only table_mode is used here)."""
+    return AlarmTableModel(view=None, shelf_manager=shelf_manager, mode=mode)
+
+
+class _NoopListener:
+    """No-op events listener for the test views."""
+    def onLeftClick(self, index, mode): pass
+    def onRightClick(self, index, mode): pass
+    def onTableSelectionChanged(self, selected, deselected, mode): pass
+
+
+class _Table:
+    """A real AlarmGuiTableView wired to a sorting proxy, exactly as in the GUI.
+
+    The view enables sorting (setSortingEnabled) and, when the proxy is set as
+    its model, starts the sort; setDynamicSortFilter then re-sorts on every
+    model change.
+    """
+
+    def __init__(self, mode: TableMode, shelf_manager: AlarmShelfManager):
+        self.shelf_manager = shelf_manager
+        self.view = AlarmGuiTableView(None, _NoopListener(), mode)
+        self.view.show()
+        self.model = _model(mode, shelf_manager)
+        self.proxy = AlarmSortingProxy(mode, self.view)
+        self.proxy.setSourceModel(self.model)
+        self.model.proxy = self.proxy
+        self.view.setModel(self.proxy)  # triggers the initial sort
+        _app.processEvents()
+
+    def display_ids(self) -> list[str]:
+        """Return the alarm ids in the order the view (proxy) presents them."""
+        pm = self.view.model()
+        return [
+            self.model.alarms[pm.mapToSource(pm.index(r, 0)).row()].id
+            for r in range(pm.rowCount())
+        ]
+
+    def pump(self):
+        """Process pending Qt events (used by the tests after model updates)."""
+        _app.processEvents()
+
+
+def test_model_keeps_arrival_order():
+    """The model must NOT sort: it keeps alarms in the order received."""
+    _ensure_app()
+    model = _model(TableMode.ACTIVE, AlarmShelfManager())
+
+    model.received_alarms = [
+        _make_alarm("r1", "CLEAR_ACK"),
+        _make_alarm("r2", "SET_UNACK"),
+        _make_alarm("r3", "CLEAR_ACK"),
+    ]
+    model.flush_alarms()
+
+    # Appended in arrival order, untouched by the model.
+    assert [a.id for a in model.alarms] == ["r1", "r2", "r3"]
+
+
+def test_active_view_sorted_set_first():
+    """The view must present SET alarms on top, CLEAR alarms at the bottom."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    for aid, state in [("s1", "CLEAR_ACK"), ("s2", "SET_UNACK"), ("s3", "CLEAR_ACK")]:
+        table.model.received_alarms = [_make_alarm(aid, state)]
+        table.model.flush_alarms()
+        table.pump()
+
+    display = table.display_ids()
+    # The single SET alarm must be first; the two CLEAR alarms after it.
+    assert display[0] == "s2", f"expected SET alarm on top, got {display}"
+    assert set(display[1:]) == {"s1", "s3"}, f"expected CLEAR group after, got {display}"
+
+
+def test_active_view_resorts_on_state_change():
+    """When a CLEAR alarm becomes SET the view must re-sort it to the top."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    table.model.received_alarms = [
+        _make_alarm("c1", "CLEAR_ACK"),
+        _make_alarm("c2", "SET_UNACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+    assert table.display_ids()[0] == "c2", f"SET alarm should be on top, got {table.display_ids()}"
+
+    # c1 CLEAR -> SET. The model updates in place; the proxy re-sorts.
+    table.model.received_alarms = [_make_alarm("c1", "SET_UNACK")]
+    table.model.flush_alarms()
+    table.pump()
+    assert set(table.display_ids()) == {"c1", "c2"}, f"expected both alarms, got {table.display_ids()}"
+
+
+def test_shelved_view_sorted_lowest_remaining_first():
+    """The view must present the lowest-remaining-shelve-time alarm on top."""
+    _ensure_app()
+    shelf = AlarmShelfManager()
+    shelf.shelve("t1", 300)  # 5 min
+    shelf.shelve("t2", 60)   # 1 min -> on top
+    shelf.shelve("t3", 120)  # 2 min
+    table = _Table(TableMode.SHELVED, shelf)
+
+    table.model.received_alarms = [
+        _make_alarm("t1", "SET_UNACK"),
+        _make_alarm("t2", "SET_UNACK"),
+        _make_alarm("t3", "SET_UNACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    display = table.display_ids()
+    assert display[0] == "t2", f"expected lowest remaining on top, got {display}"
+    remaining = [shelf.get_remaining_seconds(aid) for aid in display]
+    assert remaining == sorted(remaining), f"expected ascending remaining, got {remaining}"
+
+
+def test_shelved_view_resorts_on_shelf_tick():
+    """When the shelf tick refreshes the column, the view must re-sort."""
+    _ensure_app()
+    shelf = AlarmShelfManager()
+    shelf.shelve("u1", 100)
+    shelf.shelve("u2", 90)
+    table = _Table(TableMode.SHELVED, shelf)
+
+    table.model.received_alarms = [
+        _make_alarm("u1", "SET_UNACK"),
+        _make_alarm("u2", "SET_UNACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+    assert table.display_ids()[0] == "u2", f"expected u2 (90s) on top, got {table.display_ids()}"
+
+    # Simulate time passing and the shelf tick notifying the model.
+    shelf.unshelve("u2")            # u2 leaves the shelf (remaining 0)
+    table.model.refresh_shelve_column()  # -> dataChanged -> proxy re-sorts
+    table.pump()
+    display = table.display_ids()
+    remaining = [shelf.get_remaining_seconds(aid) for aid in display]
+    assert remaining == sorted(remaining), f"order must stay sorted, got {display}"
+
+
+def test_reorder_is_per_instance():
+    """Each table has its own model + proxy + mode; one table's order is independent.
+
+    Both tables share the same shelf manager, yet the ACTIVE table orders by
+    activation state and the SHELVED table orders by remaining time. Re-ordering
+    one model's list must not affect the other model's data.
+    """
+    _ensure_app()
+    shelf = AlarmShelfManager()
+    shelf.shelve("x1", 500)
+    shelf.shelve("x2", 10)
+
+    active_table = _Table(TableMode.ACTIVE, shelf)
+    shelved_table = _Table(TableMode.SHELVED, shelf)
+
+    for table in (active_table, shelved_table):
+        table.model.received_alarms = [
+            _make_alarm("x1", "CLEAR_ACK"),
+            _make_alarm("x2", "SET_UNACK"),
+        ]
+        table.model.flush_alarms()
+        table.pump()
+
+    # Active: SET (x2) first, CLEAR (x1) second.
+    assert active_table.display_ids() == ["x2", "x1"], \
+        f"active: SET first expected, got {active_table.display_ids()}"
+    # Shelved: lowest remaining (x2=10) first, x1=500 second.
+    assert shelved_table.display_ids() == ["x2", "x1"], \
+        f"shelved: lowest remaining first expected, got {shelved_table.display_ids()}"
+
+    # The two models keep independent arrival-ordered lists; mutating one
+    # model's list must not change the other model's data.
+    assert active_table.model.alarms is not shelved_table.model.alarms
+    before = [a.id for a in shelved_table.model.alarms]
+    active_table.model.alarms.reverse()
+    assert [a.id for a in shelved_table.model.alarms] == before, \
+        "re-ordering the active table's list must not affect the shelved table"
+
+
+def test_view_resolves_rows_to_correct_alarm():
+    """A view (proxy) index must resolve to the correct alarm via alarm_at_row."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    table.model.received_alarms = [
+        _make_alarm("q1", "SET_UNACK"),
+        _make_alarm("q2", "CLEAR_ACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    pm = table.view.model()
+    assert pm is table.proxy
+    # q1 (SET) on top, q2 (CLEAR) below.
+    assert table.model.alarm_at_row(pm.index(0, 0)).id == "q1"
+    assert table.model.alarm_at_row(pm.index(1, 0)).id == "q2"
+    # An invalid index must not crash and must return None.
+    assert table.model.alarm_at_row(pm.index(99, 0)) is None
