@@ -2,6 +2,7 @@ from PySide6.QtWidgets import QTableView, QHeaderView
 from PySide6.QtCore import Qt, QSortFilterProxyModel, QModelIndex
 
 from IasAlarmGui.AlarmTableModel import TableMode
+from IasBasicTypes.IasValue import IasValue
 
 class AlarmGuiTableView(QTableView):
     """"
@@ -20,8 +21,9 @@ class AlarmGuiTableView(QTableView):
         self.setSelectionBehavior(QTableView.SelectRows)
         self.setSelectionMode(QTableView.SingleSelection)
         # The view's model is a QSortFilterProxyModel; let the view sort the
-        # rows (the proxy's lessThan defines the order: SET on top for the
-        # active table, lowest remaining shelve time first for the shelved one).
+        # rows (the proxy's lessThan defines the order: SET/UNACK, SET/ACK,
+        # CLEAR/UNACK, CLEAR/ACK for the active table, lowest remaining shelve
+        # time first for the shelved one).
         self.setSortingEnabled(True)
         # The order is defined by the proxy's lessThan, not by any single
         # column, so do not show a per-column sort indicator (it would
@@ -87,7 +89,7 @@ class AlarmSortingProxy(QSortFilterProxyModel):
     its own. This proxy produces the displayed order by overriding lessThan,
     which is used to sort the proxy->source row mapping:
 
-    - ACTIVE table:  SET alarms on top, CLEAR alarms at the bottom.
+    - ACTIVE table:  top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
     - SHELVED table: alarms with the lowest remaining shelve time on top.
 
     The view enables sorting (setSortingEnabled) and, once the proxy is set as
@@ -100,9 +102,9 @@ class AlarmSortingProxy(QSortFilterProxyModel):
     order of the integer key (smaller key = top row). To change the sorting,
     only _key needs to change:
       - reverse an order by inverting the key (e.g. `-remaining` for "highest
-        remaining on top", or swap the 0/1 for CLEAR-first);
+        remaining on top", or remap the ACTIVE ranks);
       - for a multi-level sort, return a tuple (e.g. `(is_set_flag, -priority)`)
-        which Python compares element-wise;
+         which Python compares element-wise;
       - equal keys keep their current (stable) order.
     """
 
@@ -142,11 +144,31 @@ class AlarmSortingProxy(QSortFilterProxyModel):
         (smaller key = top row). To change the sorting, change what this method
         returns (see the class docstring for direction and multi-level examples).
 
-        ACTIVE: 0 for SET (on top), 1 for CLEAR (at the bottom).
+        ACTIVE: delegates to _default_active_key — ranks 0-3 giving top to
+        bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
         SHELVED: the remaining shelve seconds (lowest on top).
         """
         model = self.sourceModel()
         alarm = model.alarms[source_index.row()]
         if self._mode == TableMode.SHELVED:
             return model.shelf_manager.get_remaining_seconds(alarm.id)
-        return 0 if model.get_state(alarm).is_set() else 1
+        return self._default_active_key(model, alarm)
+
+    @staticmethod
+    def _default_active_key(model, alarm: IasValue) -> int:
+        """
+        Default sort key for a row of the ACTIVE table.
+
+        _key delegates to this method so the default ordering can be changed in
+        one place (and so a user-selectable ordering can be added later by
+        branching in _key without touching the delegating code).
+
+        Top to bottom: SET/UNACK, SET/ACK, CLEAR/UNACK, CLEAR/ACK.
+
+        Returns:
+            the rank of the (state, ack) combination, 0-3, compared ascending
+        """
+        state = model.get_state(alarm)
+        if state.is_set():
+            return 0 if not state.is_acked() else 1
+        return 2 if not state.is_acked() else 3
