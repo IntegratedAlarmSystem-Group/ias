@@ -60,6 +60,11 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         # Mapping of IASIO id to IasioDao for looking up display tags
         self.iasios: dict[str, IasioDao] | None = iasios
 
+        # The proxy model (QSortFilterProxyModel) that fronts this model for
+        # the view, or None if the view is bound directly. Set by the caller
+        # once the proxy is constructed. Used to map view rows to source rows.
+        self.proxy = None
+
         # The mutex to protect critical section
         self.lock = threading.RLock()
 
@@ -306,6 +311,20 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         self._logger.info("Unshelving %s", alarm_id)
         self.remove_alarm_by_id(alarm_id=alarm_id)
 
+    def refresh_shelve_column(self):
+        """
+        Slot executed once per second when the shelf manager ticks.
+
+        Emits dataChanged for the "Remaining" column so the view re-reads the
+        decremented counter. The resulting signal also makes the sorting proxy
+        re-evaluate the order (lowest remaining shelve time on top).
+        """
+        if self.table_mode == TableMode.SHELVED and self.alarms:
+            with self.lock:
+                top = self.createIndex(0, self.shelve_time_col)
+                bottom = self.createIndex(len(self.alarms) - 1, self.shelve_time_col)
+                self.dataChanged.emit(top, bottom)
+
     def setData(self,index, value, role=Qt.EditRole):
         if role==Qt.EditRole:
             if index.isValid() and 0 <= index.row() < len(self.alarms):
@@ -336,18 +355,24 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         Flush the alarms received in the last period in self.alarms
         so that they are displayed in the table
 
-        New alarms are inserted in the head so they move on top of the table
+        New alarms are appended (arrival order). This model does NOT sort its
+        own list: the displayed order is produced by the QSortFilterProxyModel
+        that fronts the view, which maps the rows by the mode-specific order
+        (ACTIVE: SET before CLEAR; SHELVED: lowest remaining shelve time first).
+        The list in self.alarms therefore always stays in the order the alarms
+        were received.
         """
         self._logger.debug("Flushing alarms in table")
         with self.lock:
             for alarm in self.received_alarms:
                 pos = self.get_index_of_alarm(alarm)
                 if pos==-1:
-                    # Alarm not already in the list: inserted in the head of the list
-                    # unless set and acked plus autoremove is set in the toolbar
+                    # Alarm not already in the list: appended in arrival order
+                    # (unless set and acked plus autoremove is set in the toolbar).
+                    # The display order is the proxy's job, so we keep arrival order.
                     if not (self.autoremove_cleared and self.cleared_and_acked(alarm)):
-                        self.beginInsertRows(QModelIndex(), 0, 0)
-                        self.alarms.insert(0,alarm)
+                        self.beginInsertRows(QModelIndex(), len(self.alarms), len(self.alarms))
+                        self.alarms.append(alarm)
                         self.endInsertRows()
                 else:
                     # The alarm is already in the list so its state must be updated
@@ -365,15 +390,10 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
                         if self.table_mode == TableMode.SHELVED:
                             self.setData(self.createIndex(pos, 5), alarm)
             self.received_alarms.clear()
-            if self.table_mode == TableMode.SHELVED and self.alarms:
-                # This emits dataChanged for all rows' column 5 every second 
-                # (since flush_alarms runs every second), causing the view 
-                # to re-call data() for the "Remaining"
-                # column and display the decremented counter.
-                top = self.createIndex(0, 5)
-                bottom = self.createIndex(len(self.alarms) - 1, 5)
-                self.dataChanged.emit(top, bottom)
         self._logger.debug("Alarms flushed in the table")
+        # Note: the shelved "Remaining" column is refreshed by
+        # refresh_shelve_column, driven by the shelf manager's per-second tick
+        # (see iasAlarmGui wiring), not here.
 
     def pause(self, enable: bool) -> None:
         """
@@ -451,6 +471,32 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
     def get_row_content(self, index: int)->IasValue:
         with self.lock:
             return self.alarms[index]
+
+    def alarm_at_row(self, index) -> IasValue:
+        """
+        Return the alarm displayed at the given (view) index.
+
+        The index is normally a *proxy* index obtained from the view (the view
+        is bound to a pass-through proxy). It is mapped to the source (model)
+        index so the right row is addressed; when no proxy is bound the index
+        is already a source index and is used as-is.
+
+        Args:
+            index: the QModelIndex from the view (a proxy index if a proxy is
+                   bound, otherwise a source index)
+        Returns:
+            the IasValue in that row, or None if the index is invalid or
+            out of range
+        """
+        if self.proxy is not None and index.isValid():
+            source_index = self.proxy.mapToSource(index)
+            if source_index.isValid():
+                index = source_index
+        row = index.row()
+        with self.lock:
+            if 0 <= row < len(self.alarms):
+                return self.alarms[row]
+        return None
 
     def get_active_alarms(self):
         """

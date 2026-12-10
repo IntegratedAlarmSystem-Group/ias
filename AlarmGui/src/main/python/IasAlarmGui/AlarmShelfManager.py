@@ -24,6 +24,11 @@ class AlarmShelfManager(QObject):
     # Emitted when an alarm is unshelved (alarm_id, IasValue)
     alarm_unshelved = Signal(str)
 
+    # Emitted once per second after the remaining shelve counters are
+    # decremented, so listeners (the shelved table) can refresh the
+    # "Remaining" column and re-sort by remaining time.
+    shelf_time_ticked = Signal()
+
     def __init__(self):
         super().__init__()
         self._logger = logging.getLogger(self.__class__.__name__)
@@ -85,6 +90,10 @@ class AlarmShelfManager(QObject):
 
         for alarm_id in expired:
             self.unshelve(alarm_id)
+
+        # Notify listeners that the remaining counters changed so they can
+        # refresh the "Remaining" column and re-order by remaining time.
+        self.shelf_time_ticked.emit()
 
     def is_shelved(self, alarm_id: str) -> bool:
         with self._lock:

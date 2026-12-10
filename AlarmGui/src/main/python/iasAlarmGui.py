@@ -35,7 +35,7 @@ from IasAlarmGui.AlarmDetailsHelper import AlarmDetailsHelper
 from IasAlarmGui.AlarmShelfManager import AlarmShelfManager
 from IasAlarmGui.alarm_ack_dlg import AckAlarmDlg
 from IasAlarmGui.alarm_shelve_dlg import AlarmShelveDlg
-from IasAlarmGui.alarm_table_view import AlarmGuiTableView
+from IasAlarmGui.alarm_table_view import AlarmGuiTableView, AlarmSortingProxy
 
 from IasCdb.CdbReader import CdbReader
 from IasCdb.Dao.IasioDao import IasioDao
@@ -88,7 +88,13 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         self.shelved_alarm_details = AlarmDetailsHelper(self.ui.shelvedDetailsTE, self.iasios)
 
         self.active_table_model = AlarmTableModel(self.ui.alarmTable, self.alarm_shelve_manager, TableMode.ACTIVE, self.iasios)
-        self.ui.alarmTable.setModel(self.active_table_model)
+        # The view is bound to a sorting proxy, not the model directly. The
+        # model keeps alarms in arrival order; the proxy produces the displayed
+        # order (SET on top for the active table) by sorting its row mapping.
+        self.active_table_proxy = AlarmSortingProxy(TableMode.ACTIVE, self)
+        self.active_table_proxy.setSourceModel(self.active_table_model)
+        self.active_table_model.proxy = self.active_table_proxy
+        self.ui.alarmTable.setModel(self.active_table_proxy)
         self.ui.alarmTable.horizontalHeader().setStretchLastSection(True)
 
         # Replace the default alarm table with the AlarmGuiTableView to handle the clicks
@@ -101,12 +107,25 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         old_shelved_table_view.setParent(None)
         old_shelved_table_view.deleteLater()
 
-        self.shelved_table_model = AlarmTableModel(self.ui.alarmTable, self.alarm_shelve_manager, TableMode.SHELVED, self.iasios)
-        self.ui.shelvedTable.setModel(self.shelved_table_model)
+        self.shelved_table_model = AlarmTableModel(self.ui.shelvedTable, self.alarm_shelve_manager, TableMode.SHELVED, self.iasios)
+        # The view is bound to a sorting proxy, not the model directly. The
+        # model keeps alarms in arrival order; the proxy orders them by the
+        # lowest remaining shelve time on top.
+        self.shelved_table_proxy = AlarmSortingProxy(TableMode.SHELVED, self)
+        self.shelved_table_proxy.setSourceModel(self.shelved_table_model)
+        self.shelved_table_model.proxy = self.shelved_table_proxy
+        self.ui.shelvedTable.setModel(self.shelved_table_proxy)
         self.ui.shelvedTable.horizontalHeader().setStretchLastSection(True)
 
         self.alarm_shelve_manager.alarm_shelved.connect(self.active_table_model.shelve)
         self.alarm_shelve_manager.alarm_unshelved.connect(self.shelved_table_model.unshelve)
+
+        # The shelf manager ticks once per second to decrement the remaining
+        # shelve counters. That change is not visible to the model by itself, so
+        # forward it to the shelved model: the resulting dataChanged refreshes
+        # the "Remaining" column AND triggers the proxy to re-sort (lowest
+        # remaining on top).
+        self.alarm_shelve_manager.shelf_time_ticked.connect(self.shelved_table_model.refresh_shelve_column)
 
         self.ui.active_splitter.setSizes([250,100])
         self.ui.alarmDetailsTE.setText("Alarm details")
@@ -205,8 +224,9 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         Shjows the popup menu for the active or shelved table
         """
         # get the alarm for the model and check if it can acknowledged
+        # (index is a proxy row; alarm_at_row maps it to the source row)
         if mode==TableMode.ACTIVE:
-            ias_value = self.active_table_model.get_row_content(index.row())
+            ias_value = self.active_table_model.alarm_at_row(index)
             alarm_id = ias_value.id
             alarm = Alarm.fromString(ias_value.value)
 
@@ -228,7 +248,7 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
             else:
                 self.logger.error("Unknown action", action)
         else:
-            ias_value = self.shelved_table_model.get_row_content(index.row())
+            ias_value = self.shelved_table_model.alarm_at_row(index)
             alarm_id = ias_value.id
 
             self.unshelve_action.setEnabled(True)
@@ -308,9 +328,9 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         Triggered when the user presses the mouse button over a row
         """
         if mode==TableMode.ACTIVE:
-            ias_value = self.active_table_model.get_row_content(index.row())
+            ias_value = self.active_table_model.alarm_at_row(index)
         else:
-            ias_value = self.shelved_table_model.get_row_content(index.row())
+            ias_value = self.shelved_table_model.alarm_at_row(index)
         self.fill_details(ias_value, mode)
 
     def _set_connected_ui(self, connected: bool) -> None:
@@ -513,9 +533,9 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         view = self.ui.alarmTable if mode == TableMode.ACTIVE else self.ui.shelvedTable
         for index in view.selectionModel().selectedRows():
             if mode==TableMode.ACTIVE:
-                ias_value = self.active_table_model.get_row_content(index.row())
+                ias_value = self.active_table_model.alarm_at_row(index)
             else:
-                ias_value = self.shelved_table_model.get_row_content(index.row())
+                ias_value = self.shelved_table_model.alarm_at_row(index)
             self.fill_details(ias_value, mode=mode)
 
     def fill_details(self, ias_value: IasValue, mode: TableMode)-> None:
