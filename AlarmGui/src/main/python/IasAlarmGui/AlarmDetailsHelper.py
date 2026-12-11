@@ -1,13 +1,14 @@
 # This Python file uses the following encoding: utf-8
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QLabel, QWidget, QHBoxLayout, QLayout, QTextEdit
-from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction
+from PySide6.QtCore import QObject, QEvent
 
 from IasBasicTypes.Alarm import Alarm
 from IasBasicTypes.IasValue import IasValue
 
 from IasCdb.Dao.IasioDao import IasioDao
 
-class AlarmDetailsHelper:
+class AlarmDetailsHelper(QObject):
     def __init__(self, alarm_list: QTextEdit, iasios: dict[str, IasioDao] | None = None):
         """
         Constructor
@@ -16,10 +17,63 @@ class AlarmDetailsHelper:
             alarm_list: The QTextEdit widget for displaying details
             iasios: Optional mapping of IASIO id to IasioDao from the CDB
         """
+        super().__init__()
         self.details_text = alarm_list
         self.details_text.setLineWrapMode(QTextEdit.WidgetWidth)
+        # The details editor is display-only: the content is set by update()
+        # from the selected alarm, the user cannot type into it. The
+        # right-click popup menu offers the standard read-only items (Copy,
+        # Select all) plus a "Clear" item that empties the editor.
+        self.details_text.setReadOnly(True)
         self.details_text.clear()
         self.iasios: dict[str, IasioDao] | None = iasios
+
+        # The details editor is a plain QTextEdit created by the .ui file, so we
+        # cannot override its contextMenuEvent. A right-click inside the text
+        # area is delivered to the QTextEdit's viewport (a child QWidget), not
+        # to the QTextEdit itself, so the event filter is installed on the
+        # viewport. It intercepts ContextMenu events and shows a menu built
+        # from the standard read-only items plus "Clear".
+        self._details_viewport = self.details_text.viewport()
+        self._details_viewport.installEventFilter(self)
+
+        # The "Clear" item: created once, empties the editor when triggered.
+        self.clear_action = QAction("Clear", self.details_text)
+        self.clear_action.triggered.connect(self.clear_details)
+
+    def eventFilter(self, obj, event: QEvent) -> bool:
+        """
+        Event filter installed on the details text editor's viewport.
+
+        Intercepts right-click (Context) events to show the popup menu with the
+        standard read-only items (Copy, Select all) plus a "Clear" item that
+        empties the editor. All other events are passed on unhandled.
+
+        Returns:
+            True if the event was handled (the context menu was shown), False
+            otherwise (so the event continues its normal propagation).
+        """
+        if obj is self._details_viewport and event.type() == QEvent.Type.ContextMenu:
+            self._show_details_menu(event)
+            return True
+        return False
+
+    def _show_details_menu(self, event: QEvent) -> None:
+        """
+        Shows the popup menu for the details text editor at the cursor: the
+        editor's standard read-only context menu (Copy, Select all) plus an
+        extra "Clear" item that empties the editor.
+        """
+        menu = self.details_text.createStandardContextMenu()
+        menu.addSeparator()
+        menu.addAction(self.clear_action)
+        menu.exec(event.globalPos())
+
+    def clear_details(self) -> None:
+        """
+        Clears the content of the details text editor
+        """
+        self.details_text.clear()
 
     def format_and_add(self, key: str, value: str)-> str:
         if value is not None:
