@@ -23,7 +23,7 @@ class AlarmDetailsHelper(QObject):
         # The details editor is display-only: the content is set by update()
         # from the selected alarm, the user cannot type into it. The
         # right-click popup menu offers the standard read-only items (Copy,
-        # Select all) plus a "Clear" item that empties the editor.
+        # Select all) plus a "Clear alarm details" item that empties the editor.
         self.details_text.setReadOnly(True)
         self.details_text.clear()
         self.iasios: dict[str, IasioDao] | None = iasios
@@ -33,12 +33,13 @@ class AlarmDetailsHelper(QObject):
         # area is delivered to the QTextEdit's viewport (a child QWidget), not
         # to the QTextEdit itself, so the event filter is installed on the
         # viewport. It intercepts ContextMenu events and shows a menu built
-        # from the standard read-only items plus "Clear".
+        # from the standard read-only items plus "Clear alarm details".
         self._details_viewport = self.details_text.viewport()
         self._details_viewport.installEventFilter(self)
 
-        # The "Clear" item: created once, empties the editor when triggered.
-        self.clear_action = QAction("Clear", self.details_text)
+        # The "Clear alarm details" item: created once, empties the editor when
+        # triggered.
+        self.clear_action = QAction("Clear alarm details", self.details_text)
         self.clear_action.triggered.connect(self.clear_details)
 
     def eventFilter(self, obj, event: QEvent) -> bool:
@@ -46,8 +47,8 @@ class AlarmDetailsHelper(QObject):
         Event filter installed on the details text editor's viewport.
 
         Intercepts right-click (Context) events to show the popup menu with the
-        standard read-only items (Copy, Select all) plus a "Clear" item that
-        empties the editor. All other events are passed on unhandled.
+        standard read-only items (Copy, Select all) plus a "Clear alarm details"
+        item that empties the editor. All other events are passed on unhandled.
 
         Returns:
             True if the event was handled (the context menu was shown), False
@@ -62,7 +63,7 @@ class AlarmDetailsHelper(QObject):
         """
         Shows the popup menu for the details text editor at the cursor: the
         editor's standard read-only context menu (Copy, Select all) plus an
-        extra "Clear" item that empties the editor.
+        extra "Clear alarm details" item that empties the editor.
         """
         menu = self.details_text.createStandardContextMenu()
         menu.addSeparator()
