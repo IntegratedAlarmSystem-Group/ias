@@ -129,10 +129,10 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         self.alarm_shelve_manager.shelf_time_ticked.connect(self.shelved_table_model.refresh_shelve_column)
 
         self.ui.active_splitter.setSizes([250,100])
-        self.ui.alarmDetailsTE.setText("Alarm details")
+        self.ui.alarmDetailsTE.clear()
 
         self.ui.shelved_splitter.setSizes([250,100])
-        self.ui.shelvedDetailsTE.setText("Alarm details")
+        self.ui.shelvedDetailsTE.clear()
 
         # The consumer of alarms. The listener is the table model
         self.value_consumer: KafkaValueConsumer = None
@@ -384,6 +384,15 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
     def on_action_About_triggered(self):
         self.aboutDlg = AboutDlg(self)
         self.aboutDlg.open()
+
+    @Slot()
+    def on_action_Clear_alarm_details_triggered(self):
+        """
+        Clears the content of both the active and the shelved alarm details
+        text editors.
+        """
+        self.active_alarm_details.clear_details()
+        self.shelved_alarm_details.clear_details()
 
     # @Slot()
     def on_ConnectDialog_finished(self):

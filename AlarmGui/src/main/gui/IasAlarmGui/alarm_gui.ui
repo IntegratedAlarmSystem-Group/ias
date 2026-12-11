@@ -41,7 +41,23 @@
            <enum>Qt::Orientation::Horizontal</enum>
           </property>
           <widget class="QTableView" name="alarmTable"/>
-          <widget class="QTextEdit" name="alarmDetailsTE"/>
+          <widget class="QWidget" name="active_details_container">
+           <layout class="QVBoxLayout" name="active_details_layout">
+            <property name="spacing">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QLabel" name="active_details_title">
+              <property name="text">
+               <string>Alarm details</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QTextEdit" name="alarmDetailsTE"/>
+            </item>
+           </layout>
+          </widget>
          </widget>
         </item>
        </layout>
@@ -57,7 +73,23 @@
            <enum>Qt::Orientation::Horizontal</enum>
           </property>
           <widget class="QTableView" name="shelvedTable"/>
-          <widget class="QTextEdit" name="shelvedDetailsTE"/>
+          <widget class="QWidget" name="shelved_details_container">
+           <layout class="QVBoxLayout" name="shelved_details_layout">
+            <property name="spacing">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QLabel" name="shelved_details_title">
+              <property name="text">
+               <string>Alarm details</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QTextEdit" name="shelvedDetailsTE"/>
+            </item>
+           </layout>
+          </widget>
          </widget>
         </item>
        </layout>
@@ -95,7 +127,14 @@
     </property>
     <addaction name="action_About"/>
    </widget>
+   <widget class="QMenu" name="menuView">
+    <property name="title">
+     <string>&amp;View</string>
+    </property>
+    <addaction name="action_Clear_alarm_details"/>
+   </widget>
    <addaction name="menu_File"/>
+   <addaction name="menuView"/>
    <addaction name="menu_Help"/>
   </widget>
   <widget class="QStatusBar" name="statusbar"/>
@@ -185,6 +224,15 @@
    </property>
    <property name="toolTip">
     <string>Disconnect from the IAS BSDB</string>
+   </property>
+  </action>
+  <action name="action_Clear_alarm_details">
+   <property name="icon">
+    <iconset resource="resources.qrc">
+     <normaloff>:/icons/remove.png</normaloff>:/icons/remove.png</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Clear alarm details</string>
    </property>
   </action>
  </widget>
