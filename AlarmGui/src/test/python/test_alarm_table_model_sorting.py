@@ -23,6 +23,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
 
 from IasBasicTypes.IasValue import IasValue
 from IasBasicTypes.IasType import IASType
@@ -306,3 +307,159 @@ def test_view_resolves_rows_to_correct_alarm():
     assert table.model.alarm_at_row(pm.index(1, 0)).id == "q2"
     # An invalid index must not crash and must return None.
     assert table.model.alarm_at_row(pm.index(99, 0)) is None
+
+
+# --- User-chosen column sort (header click) and restore ---
+
+def _click_header(table: _Table, column: int):
+    """
+    Simulate a user click on a column header by invoking the view's
+    _on_header_section_clicked handler (the same path a real header click
+    takes via the sectionClicked signal).
+
+    The first click on a header sorts ascending; a repeated click on the same
+    header reverses the direction (tracked by the view's _click_counts).
+    """
+    table.view._on_header_section_clicked(column)
+    table.pump()
+
+
+def test_header_click_sorts_by_state():
+    """Clicking the STATE header sorts SET on top, CLEAR below (active table)."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    for aid, state in [("a1", "CLEAR_ACK"), ("a2", "SET_UNACK"), ("a3", "CLEAR_UNACK")]:
+        table.model.received_alarms = [_make_alarm(aid, state)]
+        table.model.flush_alarms()
+        table.pump()
+
+    # Default order: SET/UNACK (a2) on top.
+    assert table.display_ids()[0] == "a2", f"default: SET on top, got {table.display_ids()}"
+
+    # Click the STATE header (column 0): SET alarms on top, CLEAR below.
+    _click_header(table, table.model.state_col)
+    display = table.display_ids()
+    assert display[0] == "a2", f"state col: SET on top, got {display}"
+    assert set(display[1:]) == {"a1", "a3"}, f"state col: CLEAR group after, got {display}"
+
+
+def test_header_click_sorts_by_priority():
+    """Clicking the PRIORITY header sorts CRITICAL on top (active table)."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    table.model.received_alarms = [
+        _make_alarm("p1", "SET_UNACK", "LOW"),
+        _make_alarm("p2", "SET_UNACK", "CRITICAL"),
+        _make_alarm("p3", "SET_UNACK", "MEDIUM"),
+        _make_alarm("p4", "SET_UNACK", "HIGH"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    _click_header(table, table.model.priority_col)
+    display = table.display_ids()
+    assert display == ["p2", "p4", "p3", "p1"], \
+        f"priority col: CRITICAL, HIGH, MEDIUM, LOW; got {display}"
+
+
+def test_header_click_second_click_reverses():
+    """A second click on the same header reverses the sort direction."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    table.model.received_alarms = [
+        _make_alarm("p1", "SET_UNACK", "LOW"),
+        _make_alarm("p2", "SET_UNACK", "CRITICAL"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    _click_header(table, table.model.priority_col)  # ascending: CRITICAL first
+    assert table.display_ids() == ["p2", "p1"], f"first click ascending, got {table.display_ids()}"
+
+    _click_header(table, table.model.priority_col)  # second click: descending
+    assert table.display_ids() == ["p1", "p2"], f"second click descending, got {table.display_ids()}"
+
+
+def test_header_click_shelved_by_remaining():
+    """Clicking the REMAINING header (shelved table) sorts by remaining time."""
+    _ensure_app()
+    shelf = AlarmShelfManager()
+    shelf.shelve("t1", 300)
+    shelf.shelve("t2", 60)
+    shelf.shelve("t3", 120)
+    table = _Table(TableMode.SHELVED, shelf)
+
+    table.model.received_alarms = [
+        _make_alarm("t1", "SET_UNACK"),
+        _make_alarm("t2", "SET_UNACK"),
+        _make_alarm("t3", "SET_UNACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    _click_header(table, table.model.shelve_time_col)
+    display = table.display_ids()
+    remaining = [shelf.get_remaining_seconds(aid) for aid in display]
+    assert remaining == sorted(remaining), \
+        f"remaining col ascending: got {display} (remaining {remaining})"
+
+
+def test_restore_table_sort():
+    """restore_sort() brings the table back to the DEFAULT order."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    table.model.received_alarms = [
+        _make_alarm("a1", "CLEAR_ACK"),
+        _make_alarm("a2", "SET_UNACK"),
+        _make_alarm("a3", "CLEAR_UNACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    # Default: SET/UNACK (a2) on top.
+    assert table.display_ids()[0] == "a2"
+
+    # Switch to column sort by clicking the PRIORITY header.
+    _click_header(table, table.model.priority_col)
+    proxy = table.view.model()
+    assert proxy.sort_mode() == AlarmSortingProxy.SortMode.COLUMN
+
+    # Restore the default order.
+    table.view.restore_sort()
+    table.pump()
+
+    proxy = table.view.model()
+    assert proxy.sort_mode() == AlarmSortingProxy.SortMode.DEFAULT
+    assert table.display_ids()[0] == "a2", \
+        f"after restore: SET/UNACK on top, got {table.display_ids()}"
+    assert not table.view.horizontalHeader().isSortIndicatorShown(), \
+        "indicator must be hidden after restore"
+
+
+def test_header_click_shows_indicator():
+    """A header click shows the sort indicator; restore_sort hides it."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    table.model.received_alarms = [
+        _make_alarm("a1", "SET_UNACK"),
+        _make_alarm("a2", "CLEAR_ACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    # Initially the indicator is hidden (default order).
+    assert not table.view.horizontalHeader().isSortIndicatorShown()
+
+    _click_header(table, table.model.priority_col)
+    assert table.view.horizontalHeader().isSortIndicatorShown(), \
+        "indicator must be shown after a header click"
+
+    table.view.restore_sort()
+    table.pump()
+    assert not table.view.horizontalHeader().isSortIndicatorShown(), \
+        "indicator must be hidden after restore"

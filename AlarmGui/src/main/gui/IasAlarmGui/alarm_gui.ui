@@ -152,6 +152,7 @@
      <string>&amp;View</string>
     </property>
     <addaction name="action_Clear_alarm_details"/>
+    <addaction name="action_Restore_table_sort"/>
    </widget>
    <addaction name="menu_File"/>
    <addaction name="menuView"/>
@@ -253,6 +254,15 @@
    </property>
    <property name="text">
     <string>&amp;Clear alarm details</string>
+   </property>
+  </action>
+  <action name="action_Restore_table_sort">
+   <property name="icon">
+    <iconset resource="resources.qrc">
+     <normaloff>:/icons/sort.png</normaloff>:/icons/sort.png</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Restore table sort</string>
    </property>
   </action>
  </widget>
