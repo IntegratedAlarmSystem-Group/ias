@@ -14,5 +14,6 @@
     <file alias="alarm_new.png">icons/bell.png</file>
     <file alias="quality_good.png">icons/network-status.png</file>
     <file alias="quality_bad.png">icons/network.png</file>
+    <file alias="sort.png">icons/sort-alphabet-column.png</file>
   </qresource>
 </RCC>

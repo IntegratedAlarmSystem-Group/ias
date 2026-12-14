@@ -137,6 +137,15 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         self.ui.shelvedTable.setModel(self.shelved_table_proxy)
         self.ui.shelvedTable.horizontalHeader().setStretchLastSection(True)
 
+        # A header click on one table applies the same column sort to the
+        # other table (the two tables stay in sync). Each view's sortByColumn
+        # override emits sort_changed with the clicked column and direction;
+        # applying it to the other table goes through its sortByColumn, which
+        # switches that proxy to the COLUMN sort mode (a second emit is
+        # suppressed because that table has left the DEFAULT mode).
+        self.ui.alarmTable.sort_changed.connect(self._apply_table_sort)
+        self.ui.shelvedTable.sort_changed.connect(self._apply_table_sort)
+
         self.alarm_shelve_manager.alarm_shelved.connect(self.active_table_model.shelve)
         self.alarm_shelve_manager.alarm_unshelved.connect(self.shelved_table_model.unshelve)
 
@@ -408,6 +417,36 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
     def on_action_About_triggered(self):
         self.aboutDlg = AboutDlg(self)
         self.aboutDlg.open()
+
+    def _apply_table_sort(self, column: int, ascending: bool) -> None:
+        """
+        Applies a user-chosen column sort (clicked on one table's header) to
+        the other alarm table, so both tables stay sorted the same way.
+
+        The receiving table's sortByColumn override switches its proxy to the
+        COLUMN sort mode; its own sort_changed signal is not re-emitted because
+        that table is already in the COLUMN mode (see
+        AlarmGuiTableView.sortByColumn).
+
+        Args:
+            column: the header column the user clicked
+            ascending: True for the ascending indicator (first click), False
+                       for the reversed (descending) one
+        """
+        view = self.ui.shelvedTable if self.sender() is self.ui.alarmTable else self.ui.alarmTable
+        order = Qt.SortOrder.AscendingOrder if ascending else Qt.SortOrder.DescendingOrder
+        view.sortByColumn(column, order)
+
+    @Slot()
+    def on_action_Restore_table_sort_triggered(self):
+        """
+        Restores the DEFAULT sort order of both alarm tables (undoes a
+        user-chosen column sort started by clicking a column header).
+        """
+        self.logger.debug("View > Restore table sort: restoring the default "
+                          "sort order of both tables")
+        self.ui.alarmTable.restore_sort()
+        self.ui.shelvedTable.restore_sort()
 
     @Slot()
     def on_action_Clear_alarm_details_triggered(self):
