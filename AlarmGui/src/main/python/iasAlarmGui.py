@@ -694,7 +694,7 @@ def parse(app) -> dict[str, typing.Any]:
     parser.addVersionOption()
 
     cdb_option = QCommandLineOption(
-            ["c", "jcdb"],
+            ["j", "jCdb"],
             "The parent folder of the IAS CDB",
             "ias_cdb"
         )
