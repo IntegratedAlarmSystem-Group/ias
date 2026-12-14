@@ -277,9 +277,8 @@ There are three ways to clear the details:
 
 - **`Active: N`** — the number of alarms in the active table.
 - **`Shelved: N`** — the number of shelved alarms.
-- **Heart icon** — blinks (filled / empty) when the GUI is connected and
-  receiving alarms from the BSDB. When not connected it stays empty. The
-  tooltip says *Connected to BSDB* / *Not connected to BSDB*.
+- **Heart icon** — blinks (filled / empty) when the GUI is connected to the BSDB.
+  When not connected it stays empty. The tooltip says *Connected to BSDB* / *Not connected to BSDB*.
 
 ---
 
