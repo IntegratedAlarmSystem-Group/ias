@@ -185,11 +185,20 @@ class AlarmGuiTableView(QTableView):
         The indicator is hidden and the proxy re-sorts with the default rule,
         so the table is re-ordered immediately. The per-column click counters
         are reset so the next header click starts a fresh ascending sort.
+
+        The proxy's stored column and order are also reset to the initial
+        state (column 0, ascending) BEFORE the switch to DEFAULT mode:
+        set_sort_mode() re-sorts with the stored order, so leaving a
+        DescendingOrder behind (e.g. after an odd number of header clicks)
+        would apply the default comparator in the reversed direction.
         """
         self.logger.debug(
             "Restoring the default sort order on the %s table", self.mode.value)
         self._default_sort = True
         self._click_counts = {}
+        proxy = self.model()
+        if isinstance(proxy, AlarmSortingProxy):
+            proxy.set_sort_column(0, Qt.AscendingOrder)
         self._set_proxy_sort_mode(AlarmSortingProxy.SortMode.DEFAULT)
         self.horizontalHeader().setSortIndicatorShown(False)
 

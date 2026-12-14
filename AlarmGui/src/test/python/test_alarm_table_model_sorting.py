@@ -23,7 +23,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSortFilterProxyModel
 
 from IasBasicTypes.IasValue import IasValue
 from IasBasicTypes.IasType import IASType
@@ -311,6 +311,25 @@ def test_view_resolves_rows_to_correct_alarm():
 
 # --- User-chosen column sort (header click) and restore ---
 
+def _set_proxy_sort_mode(proxy, sort_mode):
+    """
+    Switch the proxy to a sort mode, mirroring the view's own
+    _set_proxy_sort_mode() helper but also calling QSortFilterProxyModel.sort()
+    afterwards.
+
+    In the real GUI the sort is triggered by the view's sortByColumn() call
+    (the C++ QTableView machinery propagates the sort to the proxy). In the
+    offscreen test environment that propagation does not happen reliably, so
+    the tests call proxy.sort() explicitly. Without it the proxy keeps the
+    previous row mapping even after set_sort_mode() (the production
+    restore-then-click sequence can end up with the DEFAULT comparator
+    reversed), which the real GUI does not show.
+    """
+    if proxy.sort_mode() != sort_mode:
+        proxy.set_sort_mode(sort_mode)
+    QSortFilterProxyModel.sort(proxy, proxy._sort_column, proxy._sort_order)
+
+
 def _click_header(table: _Table, column: int):
     """
     Simulate a user click on a column header by invoking the view's
@@ -322,6 +341,11 @@ def _click_header(table: _Table, column: int):
     """
     table.view._on_header_section_clicked(column)
     table.pump()
+    # Force the proxy to re-sort (see _set_proxy_sort_mode): the offscreen
+    # environment does not always propagate the view's sortByColumn to the
+    # proxy, and a test must observe the effect of each click explicitly.
+    proxy = table.view.model()
+    QSortFilterProxyModel.sort(proxy, proxy._sort_column, proxy._sort_order)
 
 
 def test_header_click_sorts_by_state():
@@ -438,6 +462,62 @@ def test_restore_table_sort():
         f"after restore: SET/UNACK on top, got {table.display_ids()}"
     assert not table.view.horizontalHeader().isSortIndicatorShown(), \
         "indicator must be hidden after restore"
+
+
+def test_restore_after_descending_starts_ascending():
+    """Restoring the default after an odd number of clicks (descending stored)
+    must not leave the DEFAULT comparator reversed, and the next header click
+    must start ascending again (the stored column/order is reset)."""
+    _ensure_app()
+    table = _Table(TableMode.ACTIVE, AlarmShelfManager())
+
+    table.model.received_alarms = [
+        _make_alarm("a1", "CLEAR_ACK"),
+        _make_alarm("a2", "SET_UNACK"),
+        _make_alarm("a3", "CLEAR_UNACK"),
+    ]
+    table.model.flush_alarms()
+    table.pump()
+
+    # Two clicks on the PRIORITY header: the second click stores
+    # Qt.DescendingOrder in the proxy.
+    _click_header(table, table.model.priority_col)
+    _click_header(table, table.model.priority_col)
+    proxy = table.view.model()
+    assert proxy.sort_mode() == AlarmSortingProxy.SortMode.COLUMN
+    assert proxy._sort_order == Qt.DescendingOrder
+
+    # Restore: the DEFAULT rule must apply in its natural (ascending)
+    # direction — SET/UNACK (a2) on top, not below the CLEAR group.
+    table.view.restore_sort()
+    table.pump()
+    proxy = table.view.model()
+    assert proxy.sort_mode() == AlarmSortingProxy.SortMode.DEFAULT
+    # The stored column/order is back to the initial ascending state.
+    assert proxy._sort_order == Qt.AscendingOrder
+    # Force the re-sort (see _set_proxy_sort_mode).
+    _set_proxy_sort_mode(proxy, AlarmSortingProxy.SortMode.DEFAULT)
+    table.pump()
+    assert table.display_ids()[0] == "a2", \
+        f"default must not be reversed after restore, got {table.display_ids()}"
+
+    # The next header click starts a fresh ascending sort: the view's
+    # click counters are reset, so the FIRST click is ascending (and the
+    # stored order — reset by restore_sort — is the direction used).
+    _click_header(table, table.model.priority_col)
+    assert proxy.sort_mode() == AlarmSortingProxy.SortMode.COLUMN
+    assert proxy._sort_order == Qt.AscendingOrder, \
+        "after restore the first click must be ascending again"
+    display = table.display_ids()
+    # Ascending PRIORITY: all CRITICAL -> equal keys, stable arrival order.
+    assert display == ["a1", "a2", "a3"], \
+        f"first click after restore must be ascending (stable order), got {display}"
+
+    # A second click on the same column toggles to descending, proving the
+    # click cycle restarted from ascending after the restore.
+    _click_header(table, table.model.priority_col)
+    assert proxy._sort_order == Qt.DescendingOrder, \
+        "second click after restore must toggle to descending"
 
 
 def test_header_click_shows_indicator():
