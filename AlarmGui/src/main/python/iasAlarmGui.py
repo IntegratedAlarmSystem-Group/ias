@@ -87,6 +87,25 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         self.active_alarm_details = AlarmDetailsHelper(self.ui.alarmDetailsTE, self.iasios)
         self.shelved_alarm_details = AlarmDetailsHelper(self.ui.shelvedDetailsTE, self.iasios)
 
+        # Buttons in the active details panel:
+        # - "Ack" opens the same AckAlarmDlg the same "Acknowledge" popup menu item
+        #   opens, for the alarm currently shown in the details panel.
+        # - "Clear" empties the active details editor
+        
+        # The "Ack" button is enabled only when the alarm displayed in the
+        # details panel is UNACK (see _update_ack_btn_state, called from
+        # fill_details); start disabled since no alarm is shown yet.
+        self.ui.ack_btn.setEnabled(False)
+        self.ui.ack_btn.clicked.connect(self.on_ack_btn_clicked)
+        
+        # The "Clear" button is enabled only when the details editor is not
+        # empty (see _update_clear_btn_state); it is kept in sync with the
+        # editor's textChanged signal and starts disabled since the editor
+        # starts empty.
+        self.ui.clear_btn.setEnabled(False)
+        self.ui.alarmDetailsTE.textChanged.connect(self._update_clear_btn_state)
+        self.ui.clear_btn.clicked.connect(self.active_alarm_details.clear_details)
+
         self.active_table_model = AlarmTableModel(self.ui.alarmTable, self.alarm_shelve_manager, TableMode.ACTIVE, self.iasios)
         # The view is bound to a sorting proxy, not the model directly. The
         # model keeps alarms in arrival order; the proxy produces the displayed
@@ -151,6 +170,11 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
 
         # the dialog to connect to the IAS
         self.connectDlg = None
+
+        # Adds the label with the active alarms
+        # The alarm currently displayed in the active details panel (or None):
+        # used by the "Ack" button in the details panel.
+        self._details_ias_value: IasValue | None = None
 
         # Adds the label with the active alarms
         self.active_alarms_lbl = QLabel(text="Active: 0")
@@ -555,11 +579,65 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
 
         Args:
             ias_value: the IasValue whose fields will be shown in the details
+            mode: the table the IasValue comes from (the details helper for
+                  that table is filled)
         """
         if mode==TableMode.ACTIVE:
+            # Remember which alarm is currently displayed so the "Ack" button
+            # in the details panel can acknowledge it.
+            self._details_ias_value = ias_value
             self.active_alarm_details.update(ias_value)
+            self._update_ack_btn_state()
         else:
             self.shelved_alarm_details.update(ias_value)
+
+    def _update_ack_btn_state(self) -> None:
+        """
+        Enables the "Ack" button in the details panel only when an alarm is
+        currently displayed and it is not yet acknowledged (UNACK).
+        """
+        ias_value = self._details_ias_value
+        self.ui.ack_btn.setEnabled(
+            ias_value is not None
+            and not Alarm.fromString(ias_value.value).is_acked())
+
+    def _update_clear_btn_state(self) -> None:
+        """
+        Enables the "Clear" button in the details panel only when the active
+        details text editor is not empty.
+
+        Connected to the editor's textChanged signal, so it is refreshed on
+        every change to the editor content (filled by fill_details, cleared by
+        the button / popup menu / menu bar).
+        """
+        self.ui.clear_btn.setEnabled(bool(self.ui.alarmDetailsTE.toPlainText().strip()))
+
+    def on_ack_btn_clicked(self) -> None:
+        """
+        Slot for the "Ack" button in the active details panel.
+
+        Opens the AckAlarmDlg (the same dialog the "Acknowledge" popup menu
+        item opens) for the alarm currently displayed in the details panel.
+        Nothing happens if no alarm is shown, the alarm is already
+        acknowledged, or the alarm cannot be acknowledged (not connected).
+        """
+        ias_value = self._details_ias_value
+        if ias_value is None:
+            self.logger.info("Ack button pressed but no alarm is shown in the details")
+            return
+        alarm = Alarm.fromString(ias_value.value)
+        if alarm.is_acked():
+            self.logger.info("Ack button pressed but %s is already acknowledged", ias_value.id)
+            return
+        if self.alarm_ack is None:
+            self.logger.info("Ack button pressed but the alarm cannot be acknowledged (not connected)")
+            return
+        self.logger.info("Showing dialog to ACK %s", ias_value.id)
+        al_ack_dlg = AckAlarmDlg(
+            ias_value=ias_value,
+            alarm_ack=self.alarm_ack,
+            parent=self)
+        al_ack_dlg.open()
 
 def parse(app) -> dict[str, typing.Any]:
     """
