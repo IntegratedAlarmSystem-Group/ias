@@ -153,6 +153,7 @@
     </property>
     <addaction name="action_Clear_alarm_details"/>
     <addaction name="action_Restore_table_sort"/>
+    <addaction name="action_Search"/>
    </widget>
    <addaction name="menu_File"/>
    <addaction name="menuView"/>
@@ -171,6 +172,7 @@
    </attribute>
    <addaction name="action_Pause"/>
    <addaction name="action_Remove_cleared"/>
+   <addaction name="action_Search"/>
   </widget>
   <action name="action_Connect">
    <property name="icon">
@@ -263,6 +265,21 @@
    </property>
    <property name="text">
     <string>&amp;Restore table sort</string>
+   </property>
+  </action>
+  <action name="action_Search">
+   <property name="icon">
+    <iconset resource="resources.qrc">
+     <normaloff>:/icons/search.png</normaloff>:/icons/search.png</iconset>
+   </property>
+   <property name="text">
+    <string>&amp;Search</string>
+   </property>
+   <property name="toolTip">
+    <string>Search alarms (Ctrl+F)</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+F</string>
    </property>
   </action>
  </widget>

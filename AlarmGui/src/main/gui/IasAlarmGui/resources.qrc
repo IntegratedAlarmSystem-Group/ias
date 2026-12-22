@@ -15,5 +15,6 @@
     <file alias="quality_good.png">icons/network-status.png</file>
     <file alias="quality_bad.png">icons/network.png</file>
     <file alias="sort.png">icons/sort-alphabet-column.png</file>
+    <file alias="search.png">icons/document-search-result.png</file>
   </qresource>
 </RCC>
