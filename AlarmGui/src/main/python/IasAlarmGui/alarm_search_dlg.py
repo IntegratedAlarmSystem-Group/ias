@@ -45,9 +45,16 @@ class AlarmSearchDlg(QDialog, Ui_SearchDialog):
         self.ui = Ui_SearchDialog()
         self.ui.setupUi(self)
 
-        # Show the keyboard shortcut on the button text
+        # Show the keyboard shortcut on the button text.
+        # setAutoDefault(False) prevents Qt from activating a button when
+        # Enter is pressed in the search field (returnPressed already
+        # handles the forward search; without this, Qt would also click
+        # the auto-default button — prev_btn — causing a spurious
+        # backward search).
         self.ui.next_btn.setText("Next (F3)")
         self.ui.prev_btn.setText("Prev (Shift+F3)")
+        self.ui.next_btn.setAutoDefault(False)
+        self.ui.prev_btn.setAutoDefault(False)
 
         self.ui.search_str_le.returnPressed.connect(lambda: self._do_search(1))
         self.ui.next_btn.clicked.connect(lambda: self._do_search(1))
@@ -170,15 +177,21 @@ class AlarmSearchDlg(QDialog, Ui_SearchDialog):
         visible. The selection change triggers onTableSelectionChanged
         which updates the details panel.
 
+        setCurrentIndex (rather than clearSelection + select) is used
+        because it also updates the view's *current item*, from which
+        keyboard navigation (arrow keys) starts. With clearSelection +
+        select the current item would remain on the old row, so pressing
+        Down after a search would move from the old row, not the match.
+
         Args:
             view: the AlarmGuiTableView to select in
             row: the proxy row to select
         """
         index = view.model().index(row, 0)
-        view.selectionModel().clearSelection()
-        view.selectionModel().select(
+        view.selectionModel().setCurrentIndex(
             index,
-            QItemSelectionModel.SelectionFlag.Select
-            | QItemSelectionModel.SelectionFlag.Rows,
+            QItemSelectionModel.SelectionFlag.ClearAndSelect
+            | QItemSelectionModel.SelectionFlag.Rows
+            | QItemSelectionModel.SelectionFlag.Current,
         )
         view.scrollTo(index)
