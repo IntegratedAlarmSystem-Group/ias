@@ -17,6 +17,8 @@ With the Alarm GUI you can:
 - **Shelve** an alarm (hide it from the active table for a set period) and
   **unshelve** it (bring it back).
 - **Sort** the tables by any column, or restore the built-in default order.
+- **Search** for an alarm by a string (or regular expression) across all
+  columns, and jump to the next / previous match.
 - **Pause** the table updates, and optionally **auto-remove** alarms that have
   cleared and been acknowledged.
 
@@ -70,7 +72,7 @@ disconnection completes.
 
 ```
 +------------------------------------------------------------------+
-|  File   View   Help                    [Pause] [Remove cleared]  |  <- menu bar + toolbar
+|  File   View   Help              [Pause] [Remove cleared] [Search]|  <- menu bar + toolbar
 +------------------------------------------------------------------+
 |  [ Active | Shelved ]                                           |  <- tabs
 |  +----------------------------------+  +-----------------------+ |
@@ -87,7 +89,7 @@ disconnection completes.
 ```
 
 - **Menu bar**: File, View, Help (see sections 4–6).
-- **Toolbar**: two checkable actions — *Pause* and *Remove cleared* (section 7).
+- **Toolbar**: *Pause*, *Remove cleared* (checkable) and *Search* (section 7).
 - **Tabs**: **Active** and **Shelved** (section 8).
 - **Alarm table** (left of each tab): the list of alarms (section 9).
 - **Alarm details** panel (right of each tab): the fields of the selected alarm
@@ -113,6 +115,7 @@ disconnection completes.
 |---|---|
 | **Clear alarm details** | Clears the content of **both** the active and the shelved alarm-details text editors (section 10.3). |
 | **Restore table sort** | Restores the **default** sort order of **both** tables, undoing any column sort you chose by clicking a header (section 9.4). |
+| **Search** (Ctrl+F) | Opens the *Search* dialog (section 15). |
 
 ---
 
@@ -141,6 +144,11 @@ Use *Pause* to freeze the display while you inspect a large set of alarms.
 - **Unchecked (default):** cleared alarms stay in the active table.
 - **Checked:** alarms that are **cleared and acknowledged** are automatically
   removed from the active table (as soon as their update arrives).
+
+### 7.3 Search
+
+Opens the *Search* dialog (section 15). The same dialog can be opened from
+**View → Search** or by pressing **Ctrl+F**.
 
 ---
 
@@ -341,12 +349,92 @@ reaches zero (watch the **Remaining** column count down).
 
 ---
 
-## 15. Typical workflow
+## 15. The Search dialog
+
+The **Search** dialog lets you find an alarm by a string (or a regular
+expression) across all the columns of the currently visible tab. Open it from
+the toolbar **Search** button, **View → Search**, or **Ctrl+F**.
+
+```
++----------------------------------+
+|  [ ] RegExp                       |
+|  [ search string              ]  |
+|  [Prev (Shift+F3)]  [Next (F3)]  |
++----------------------------------+
+```
+
+### 15.1 How it works
+
+- Type a string in the search field and press **Enter** (or the **Next**
+  button). The dialog searches all rows and columns of the **currently
+  visible tab** (Active or Shelved) for the string. The first matching row
+  is **selected** and **scrolled into view**. The alarm details panel on the
+  right updates to show the matched alarm.
+- Press **Next** (or **F3**) to find the **next** match after the current
+  selection. Press **Prev** (or **Shift+F3**) to find the **previous**
+  match. Both **wrap around**: after the last row the search continues from
+  the first, and vice versa.
+- The search operates on the **displayed text** of each column:
+
+  | Column | Searched text |
+  |---|---|
+  | State | `SET` or `CLEAR` |
+  | Ack | `ACK` or `UNACK` |
+  | Validity | `GOOD` or `BAD` |
+  | Priority | `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` |
+  | Identifier | the alarm's IASIO tag (or ID) |
+  | Remaining | *(excluded — not searched)* |
+
+- The **Remaining** column (Shelved tab) is **not** searched, because it is a
+  live-updating countdown.
+
+### 15.2 Plain search vs RegExp
+
+- **RegExp unchecked (default):** the search string is a **case-insensitive
+  substring** match. Typing `set` finds all `SET` alarms; typing `pdu` finds
+  any alarm whose identifier contains `pdu`.
+- **RegExp checked:** the search string is interpreted as a **Python regular
+  expression** and matched with `re.search()`. The match is **case-sensitive**
+  (use `[Ss]` or `(?i)` for case-insensitive regex). A malformed regex simply
+  finds no match (no error dialog).
+
+  Example: `.*8.` matches any identifier that contains an `8` with at least
+  one character after it (e.g. `alarm8b`, `unit-800`).
+
+### 15.3 Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| **Ctrl+F** | Open the Search dialog |
+| **Enter** (in the search field) | Next match (forward) |
+| **F3** | Next match (forward) |
+| **Shift+F3** | Previous match (backward) |
+
+The F3 / Shift+F3 shortcuts work even when the table (not the dialog) has
+focus. They are inactive when the dialog is closed.
+
+### 15.4 Notes
+
+- The dialog is **non-modal**: you can interact with the table (select rows,
+  right-click, etc.) while the search dialog is open.
+- The search operates on the **currently visible tab**. If you switch from
+  Active to Shelved (or vice versa) while the dialog is open, the next search
+  targets the newly visible tab.
+- Selecting a match updates the **Alarm details** panel and the **Ack** /
+  **Clear** button state (Active tab), as if you had clicked the row.
+- The search does **not** hide or filter rows: all alarms remain visible,
+  only the selection moves.
+
+---
+
+## 16. Typical workflow
 
 1. Start the GUI (it connects automatically, or use **File → Connect…**).
 2. Watch the **Active** tab; the most important (SET, CRITICAL, UNACK) alarms
    are on top by default.
-3. **Click** an alarm to read its details on the right.
+3. **Click** an alarm to read its details on the right, or use
+   **Ctrl+F** / **Search** to find an alarm by name, state, priority, etc.
+   (section 15).
 4. **Acknowledge** it (row right-click → Acknowledge, or the **Ack** button)
    with a comment.
 5. If you need to defer an alarm, **Shelve** it for a period; it moves to the
@@ -358,7 +446,7 @@ reaches zero (watch the **Remaining** column count down).
 
 ---
 
-## 16. Troubleshooting
+## 17. Troubleshooting
 
 | Symptom | What to check |
 |---|---|
@@ -368,6 +456,8 @@ reaches zero (watch the **Remaining** column count down).
 | *Clear* button disabled | The details editor is empty. |
 | Tables look "frozen" | *Pause* is checked. Uncheck it to resume. |
 | Nothing happens on startup | You started with `--donotconnect`, or no BSDB URL is known. Use **File → Connect…**. |
+| Search finds no match | Check that the search string is not empty. With **RegExp** checked, the match is case-sensitive (use `(?i)` for case-insensitive). A malformed regex silently finds no match. The **Remaining** column is not searched. |
+| F3 / Shift+F3 do nothing | The Search dialog is closed. Open it first (**Ctrl+F**). |
 
 Consult the log file (always written at `debug` level) for connection errors and
 details of acknowledge/shelve operations.

@@ -36,6 +36,7 @@ from IasAlarmGui.AlarmShelfManager import AlarmShelfManager
 from IasAlarmGui.alarm_ack_dlg import AckAlarmDlg
 from IasAlarmGui.alarm_shelve_dlg import AlarmShelveDlg
 from IasAlarmGui.alarm_table_view import AlarmGuiTableView, AlarmSortingProxy
+from IasAlarmGui.alarm_search_dlg import AlarmSearchDlg
 
 from IasCdb.CdbReader import CdbReader
 from IasCdb.Dao.IasioDao import IasioDao
@@ -217,6 +218,9 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         # The dialog to shelve an alarm
         self.shelve_dlg: AlarmShelveDlg = AlarmShelveDlg(parent=self)
         self.shelve_dlg.finished.connect(self.shelveAlarmActionFinished)
+
+        # The non-modal search dialog (opened from the toolbar or View menu)
+        self.search_dlg: AlarmSearchDlg = AlarmSearchDlg(parent=self)
         
         # The timer to change icon and the content of the status bar
         # every second
@@ -456,6 +460,21 @@ class MainWindow(QMainWindow, Ui_AlarmGui, IasValueListener):
         """
         self.active_alarm_details.clear_details()
         self.shelved_alarm_details.clear_details()
+
+    @Slot()
+    def on_action_Search_triggered(self):
+        """
+        Open (or raise) the non-modal search dialog.
+
+        The dialog is created once in __init__ and kept alive; if it is
+        already visible it is raised and given focus instead of creating
+        a new one.
+        """
+        if not self.search_dlg.isVisible():
+            self.search_dlg.show()
+        else:
+            self.search_dlg.raise_()
+            self.search_dlg.activateWindow()
 
     # @Slot()
     def on_ConnectDialog_finished(self):

@@ -128,6 +128,21 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
         self.timer.start()
 
 
+    def display_tag(self, alarm: IasValue) -> str:
+        """
+        Return the CDB display tag for the alarm, or the raw IASIO id
+        if no CDB entry is available.
+
+        This is the same value shown in the Identifier column of the table.
+
+        Args:
+            alarm: the IasValue (alarm) to look up
+        Returns:
+            the display tag (CDB tag or raw id)
+        """
+        iasio = self.iasios.get(alarm.id) if self.iasios else None
+        return iasio.get_tag_to_display() if iasio is not None else alarm.id
+
     def get_priority(self, ias_value: IasValue) -> Priority:
         """
         returns:
@@ -186,10 +201,7 @@ class AlarmTableModel(QAbstractTableModel, IasValueListener):
             elif index.column()==self.priority_col: # PRIORITY
                 return self.priority_symbol[priority]
             elif index.column()==self.identifier_col: # TAG/ID
-                iasio = self.iasios.get(ias_value_in_row.id) if self.iasios else None
-                if iasio is not None:
-                    return iasio.get_tag_to_display()
-                return ias_value_in_row.id
+                return self.display_tag(ias_value_in_row)
             else: # Remaining time for shelved mode
                     tot_seconds = self.shelf_manager.get_remaining_seconds(alarm_id=ias_value_in_row.id)
                     hours = tot_seconds // 3600

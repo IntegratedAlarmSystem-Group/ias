@@ -403,9 +403,7 @@ class AlarmSortingProxy(QSortFilterProxyModel):
             case model.priority_col:
                 return self._PRIORITY_RANK[model.get_priority(alarm)]
             case model.identifier_col:
-                iasio = model.iasios.get(alarm.id) if model.iasios else None
-                tag = iasio.get_tag_to_display() if iasio is not None else alarm.id
-                return str(tag).lower()
+                return model.display_tag(alarm).lower()
             case model.shelve_time_col:
                 return model.shelf_manager.get_remaining_seconds(alarm.id)
             case _:
