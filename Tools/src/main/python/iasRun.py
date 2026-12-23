@@ -65,6 +65,18 @@ def setProps(propsDict,className,logFileNameId, logger):
     except:
         logger.info("No log4j config file (%s) found: using defaults",logback_config_file_name)
 
+    # Limit the logback status messages (the "This is logback-classic
+    # version ...", "Trying to configure with ..." lines printed at
+    # startup) to the WARN/ERROR level: the INFO chatter is suppressed, but
+    # a real configuration problem (failing appender, unreadable file, ...)
+    # is still reported on stderr.
+    # The shipped logback listeners have no level filter (they print
+    # everything), hence the small custom ErrorStatusListener in the Tools
+    # module (org.eso.ias.logging.ErrorStatusListener).
+    # To see ALL the status messages again (e.g. to diagnose a logback
+    # configuration problem), override with -Dlogback.statusListenerClass=STDOUT.
+    propsDict["logback.statusListenerClass"]="org.eso.ias.logging.ErrorStatusListener"
+
     # JVM always uses UTC
     propsDict["user.timezone"]="UTC"
 
@@ -96,6 +108,53 @@ def addUserProps(propsDict, userProps):
             logger.info("\told value %s new value %s",parts[1],propsDict[parts[0]])
 
         propsDict[parts[0]]=parts[1]
+
+
+def ias_run_missing_i_value(argv):
+    """
+    Detect the case in which argparse raises
+    "argument -i/--logfileId: expected one argument": ``-i`` is given
+    without a value because it is the last token or the following token
+    starts with ``-`` (for example ``-i -h``, the case produced by
+    ``iasSupervisor -h``).
+
+    @param argv: The command line arguments (including the program name)
+    @return True if ``-i``/``--logfileId`` is missing its value
+    """
+    for idx, token in enumerate(argv):
+        if token in ("-i", "--logfileId"):
+            if idx + 1 >= len(argv) or argv[idx + 1].startswith("-"):
+                return True
+    return False
+
+
+def ias_run_has_help(argv):
+    """
+    Detect ``-H``/``--helpIasRun`` in the raw command line, before argparse.
+
+    This is needed because argparse would reject a missing ``-i`` value
+    *during* ``parse_known_args`` (for example ``-i -H``, the case produced
+    by ``iasSupervisor -H``), before any parsed value is available, and
+    ``-H`` must win over any other parameter.
+
+    @param argv: The command line arguments (including the program name)
+    @return True if ``-H``/``--helpIasRun`` is present
+    """
+    return any(tok in ("-H", "--helpIasRun") for tok in argv)
+
+
+def print_ias_run_help(parser):
+    """
+    Print the help of iasRun plus the hints about the parameters of the
+    executed java/scala program.
+
+    @param parser: the argparse parser of iasRun
+    """
+    parser.print_help()
+    print("Scala/Java parameters follow iasRun parameters")
+    print("Example: iasRun -r org.junit.platform.console.ConsoleLauncher execute --select-class org.eso.ias.basictypes.test.IasValueJsonSerializerTest")
+    print("-r is an argument for iasRun, execute is an argument for java/scala class")
+    print("Note: -h/--help are forwarded to the java/scala program; use -H for this help")
 
 
 def formatProps(propsDict):
@@ -141,11 +200,27 @@ def javaOpts():
 def main() -> int:
     """
     Run a java or scala tool.
+
+    ``-h``/``--help`` are NOT consumed by iasRun: they are forwarded to the
+    executed java/scala program, which is responsible for printing its own help.
+    Use ``-H``/``--helpIasRun`` to show the help of iasRun itself: when it is
+    present, the help is printed and iasRun exits 0, independently of the
+    other parameters in the command line (they are ignored). It is detected
+    on the raw command line (before argparse) so that it also wins over
+    combinations argparse itself would reject, for example the
+    ``-i -H`` produced by ``iasSupervisor -H``.
+
+    Special case: a ``-i/--logfileId`` whose value would start with ``-``
+    (for example ``-i -h``) is rejected with a clear error, because an option
+    cannot be the value of ``-i``.
     """
 
-    # The parser does not provide the help because teh default help
-    # shows the message and terminates the application.
-    # The user is instead more probably interested in the help of the tool executed by iasRun
+    # The parser does not provide the default help because it would
+    # show the message and terminate the application, while the user is
+    # more probably interested in the help of the tool executed by iasRun.
+    # ``-h``/``--help`` are therefore not declared here: they fall into the
+    # "unknown" arguments and are forwarded to the java/scala program.
+    # iasRun's own help is available with ``-H``/``--helpIasRun``.
     parser = argparse.ArgumentParser(description='Run a IAS java or scala program.', add_help=False)
     parser.add_argument(
                         '-i',
@@ -154,12 +229,15 @@ def main() -> int:
                         action='store',
                         default="",
                         required=False)
+    # ``-r`` is not declared as required so that ``-H`` can be shown without
+    # a class name; the presence of ``-r`` is checked manually after parsing.
     parser.add_argument(
         '-r',
         '--className',
         help='The scala or java class to execute',
         action='store',
-        required=True)
+        required=False,
+        default=None)
     parser.add_argument(
                         '-D',
                         '--jProp',
@@ -168,9 +246,11 @@ def main() -> int:
                         action='append',
                         required=False)
     parser.add_argument(
-        '-h',
-        '--help',
-        help='Print this help and the help of the scala/java program',
+        '-H',
+        '--helpIasRun',
+        help='Print this help (the help of iasRun) and exit 0, independently '
+             'of the other parameters in the command line. '
+             'Note: -h/--help are forwarded to the executed scala/java program',
         action='store_true',
         default=False,
         required=False)
@@ -183,9 +263,35 @@ def main() -> int:
                         required=False)
     Log.add_log_arguments_to_parser(parser)
 
+    # ``-H``/``--helpIasRun`` must win over any other parameter, even ones
+    # that argparse would reject (for example the ``-i -H`` produced by
+    # ``iasSupervisor -H``), so it is detected on the RAW command line,
+    # before parsing.
+    if ias_run_has_help(sys.argv):
+        print_ias_run_help(parser)
+        return 0
+
+    # ``-i`` without a value (the next token is an option, for example
+    # ``-i -h`` as produced by ``iasSupervisor -h``): argparse would reject
+    # it with "expected one argument" during parse_known_args; detect it
+    # first and fail with a clearer message.
+    if ias_run_missing_i_value(sys.argv):
+        print("iasRun: error: argument -i/--logfileId: expected one argument "
+              "(an option such as -h cannot be the value of -i)")
+        return -1
+
     parsed_args = parser.parse_known_args()
     ias_run_args = parsed_args[0]  # Args for this script
     jvm_prg_args = parsed_args[1]  # Args for the java/scala program
+
+    # An option (a token starting with ``-``) cannot be the log file id.
+    # This covers for example ``-i=-h`` or a literal value like ``-h``
+    # passed with ``=``; it also keeps ``iasSupervisor -h`` (which produces
+    # ``-i -h``) from running with a log id "-h".
+    if ias_run_args.logfileId.startswith("-"):
+        print("iasRun: error: invalid -i/--logfileId value '%s': "
+              "the log file identifier must not be an option" % ias_run_args.logfileId)
+        return -1
 
     # Start the logger with param define by the user.
     Log.init_log_from_cmdline_args(ias_run_args, __file__)
@@ -193,16 +299,10 @@ def main() -> int:
 
     logger.debug("Parsed ARGS: for iasRun: %s, for JVM %s", ias_run_args, jvm_prg_args)
 
-    if ias_run_args.help:
-        parser.print_help()
-        print("Scala/Java parameters follow iasRun parameters)")
-        print("Example: iasRun -r org.junit.platform.console.ConsoleLauncher execute --select-class org.eso.ias.basictypes.test.IasValueJsonSerializerTest")
-        print ("-r is an argument for iasRun, execute is an argument for java/scala class")
-        if ias_run_args.className is not None:
-            logger.debug("Will Trigger the help of the java/scala executable")
-        else:
-            logger.debug("No class specified, cannot trigger the help of the java/scala executable")
-            return 0
+    if ias_run_args.className is None:
+        print("iasRun: error: missing class name to run: "
+              "pass it with -r/--className (see -H for help)", file=sys.stderr)
+        sys.exit(-1)
 
     # Check IAS folders
     # Fail fast!
@@ -273,11 +373,9 @@ def main() -> int:
     # Add the class
     cmd.append(ias_run_args.className)
 
-    # Finally the command line parameters
-    if ias_run_args.help:
-        # Forward the help
-        cmd.append("-h")
-        logger.debug("Triggering the help in the JVM by forwarding -h")
+    # Finally the command line parameters (including -h/--help if present:
+    # they are not an iasRun option, so they are part of jvm_prg_args
+    # and forwarded to the java/scala program as-is)
     if len(jvm_prg_args)>0:
         cmd.extend(jvm_prg_args)
         logger.debug("Addes java/scala params %s", jvm_prg_args)
