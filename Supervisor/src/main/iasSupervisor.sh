@@ -1,5 +1,14 @@
 #!/bin/bash
 
+# If -h/--help is requested, show the help of the Supervisor and exit.
+# This must happen before the first parameter is interpreted as the
+# Supervisor ID: the ID would otherwise become "-h" (see iasRun).
+for p in "$@"; do
+    if [[ $p == -h || $p == --help ]]; then
+        exec iasRun -r org.eso.ias.supervisor.Supervisor -h
+    fi
+done
+
 TEMP_PARMS_ARRAY=( "$@" )
 
 JAVA_PROPS=""

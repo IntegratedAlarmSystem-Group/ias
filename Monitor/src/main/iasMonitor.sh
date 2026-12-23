@@ -1,5 +1,14 @@
 #!/bin/bash
 
+# If -h/--help is requested, show the help of the Monitor and exit.
+# This must happen before the first parameter is interpreted as the
+# Monitor ID: the ID would otherwise become "-h" (see iasRun).
+for p in "$@"; do
+    if [[ $p == -h || $p == --help ]]; then
+        exec iasRun -r org.eso.ias.monitor.IasMonitor -h
+    fi
+done
+
 TEMP_PARMS_ARRAY=( "$@" )
 
 JAVA_PROPS=""
