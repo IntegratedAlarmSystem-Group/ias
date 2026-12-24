@@ -310,7 +310,8 @@ def main() -> int:
         logger.error("Some IAS folders are not set or not writable.")
         sys.exit(-1)
 
-    logger.info("Start IASRun")
+    logger.info("Start IASRun: will run the java/scala class %s",
+                ias_run_args.className)
 
     # Get java options from JAVA_OPTS environment variable
     javaOptions = javaOpts()
