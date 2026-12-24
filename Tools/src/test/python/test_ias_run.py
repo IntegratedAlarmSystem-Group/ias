@@ -246,6 +246,48 @@ class TestIasRunCmdline():
         assert "com.example.DoesNotExist" in cmd
         assert "-h" in cmd[cmd.index("com.example.DoesNotExist") + 1:]
 
+    def test_help_long_is_forwarded_to_the_jvm(self, capsys, monkeypatch):
+        '''--help (and -h) are not consumed by iasRun: with -r they are both
+        forwarded to the JVM.
+
+        This guards against argparse prefix matching: with the default
+        allow_abbrev=True, ``--help`` would be accepted as an unambiguous
+        prefix of ``--helpIasRun``, set helpIasRun=True and be dropped from
+        the forwarded arguments — while iasRun reads the help flag only on
+        the raw command line, so the request would be lost and the JVM
+        tool would start a normal run instead of printing its help.
+        The parser must therefore be constructed with allow_abbrev=False.
+
+        The real ``subprocess.run`` and the IAS folders check are replaced
+        by fakes (environment independence, see test_h_is_forwarded_to_the_jvm):
+        what is checked is that iasRun invokes ``java`` with the class name,
+        the tool argument, and ``--help``/``-h``.
+        '''
+        recorded = {}
+
+        class FakeCompleted:
+            returncode = 0
+
+        def fake_run(cmd, *args, **kwargs):
+            recorded["cmd"] = cmd
+            return FakeCompleted()
+
+        monkeypatch.setattr(self.ias_run, "run", fake_run)
+        monkeypatch.setattr(self.ias_run.DefaultPaths, "check_ias_folders",
+                            lambda: True)
+        # --help after the tool argument (the case that broke with
+        # allow_abbrev=True), -h alongside: both must reach the JVM
+        self._run_main(["-r", "org.eso.ias.supervisor.Supervisor", "SUP",
+                        "--help", "-h"])
+        cmd = recorded["cmd"]
+        i = cmd.index("org.eso.ias.supervisor.Supervisor")
+        forwarded = cmd[i + 1:]
+        # iasRun must NOT have consumed either flag
+        assert "--help" in forwarded
+        assert "-h" in forwarded
+        # ...and the tool argument must have survived in between
+        assert "SUP" in forwarded
+
     def test_ias_run_missing_i_value_helper(self):
         '''Unit test of the ias_run_missing_i_value() detection helper.'''
         f = self.ias_run.ias_run_missing_i_value
