@@ -12,7 +12,9 @@ import importlib.util
 import io
 import logging
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 from IasLogging.log import Log
@@ -21,6 +23,15 @@ from IasLogging.log import Log
 def _ias_run_path():
     '''
     Absolute path of the iasRun.py under test (the one in src/main/python).
+
+    iasRun.py is NOT importable: the gradle build copies the top-level
+    *.py files of src/main/python to build/bin (stripping the .py
+    extension, as executables), while only the *subdirectories* become
+    site-packages modules (CopyPyMods, see IasBuild.kt). The test PYTHONPATH
+    therefore contains the packages (IasLogging, IasTools, ...) but not
+    iasRun itself, so it must be loaded from its file path.
+
+    @return the absolute path of iasRun.py
     '''
     return str(Path(__file__).resolve().parent.parent.parent / "main" / "python" / "iasRun.py")
 
@@ -30,7 +41,7 @@ def _load_ias_run():
     Load iasRun.py as a module from its file path.
 
     iasRun.py is a script (not a package module), so it is loaded
-    explicitly from the path.
+    explicitly from the path (see _ias_run_path()).
 
     @return the loaded module
     '''
@@ -76,12 +87,21 @@ class TestIasRunCmdline():
         cls.ias_run = _load_ias_run()
 
     def setup_method(self):
-        # Isolate the IAS folders used by iasRun (check_ias_folders)
-        base = "/tmp/opencode/iasrun_test"
+        # Isolate the IAS folders used by iasRun (check_ias_folders) in a
+        # fresh directory under the system temp area ($TMPDIR, else /tmp —
+        # accessible on all environments, Jenkins included). A hardcoded
+        # path is not usable (e.g. /tmp/test does not exist on the
+        # Jenkins agent).
+        #
+        # Deliberate deviation from the IAS test convention "delete on
+        # success, keep on failure": the content of these folders is not
+        # needed for investigation (iasRun only tests their writability,
+        # and the JVM launch is faked), so the folder is always removed.
+        self.temp_base = Path(tempfile.mkdtemp(prefix="iasrun_test_"))
         self.env_backup = {}
         for var in ("IAS_LOGS_FOLDER", "IAS_TMP_FOLDER", "IAS_CONFIG_FOLDER"):
             self.env_backup[var] = os.environ.get(var)
-            sub = base + "_" + var.lower()
+            sub = str(self.temp_base / var.lower())
             os.environ[var] = sub
             os.makedirs(sub, exist_ok=True)
         self._orig_argv = sys.argv
@@ -91,6 +111,12 @@ class TestIasRunCmdline():
         logging.getLogger().addHandler(self._log_handler)
 
     def teardown_method(self):
+        '''Restore the environment and remove the temp IAS folders.
+
+        The folders are removed whether the test passed or failed (see the
+        comment in setup_method): their content is not useful for
+        investigation.
+        '''
         sys.argv = self._orig_argv
         logging.getLogger().removeHandler(self._log_handler)
         for var, old in self.env_backup.items():
@@ -98,6 +124,7 @@ class TestIasRunCmdline():
                 os.environ.pop(var, None)
             else:
                 os.environ[var] = old
+        shutil.rmtree(self.temp_base, ignore_errors=True)
 
     def _output(self, capsys):
         '''
@@ -187,21 +214,37 @@ class TestIasRunCmdline():
         assert ret != 0
         assert "must not be an option" in out
 
-    def test_h_is_forwarded_to_the_jvm(self, capsys):
-        '''-h is not consumed by iasRun: with -r it is forwarded to the JVM
-        (the JVM then fails because the class does not exist; what matters
-        here is that iasRun itself did not reject -h).
+    def test_h_is_forwarded_to_the_jvm(self, capsys, monkeypatch):
+        '''-h is not consumed by iasRun: with -r it is forwarded to the JVM.
 
-        The JVM's own stderr is not captured by capsys (subprocess), so the
-        forwarding is verified on the log side.
+        The real ``subprocess.run`` and the IAS folders check are replaced
+        by fakes, so the test does not depend on an installed IAS
+        environment (e.g. it works in CI, where the IAS folders are not
+        set): what is checked is that iasRun invokes ``java`` with the
+        class name and ``-h``.
         '''
+        recorded = {}
+
+        class FakeCompleted:
+            returncode = 0
+
+        def fake_run(cmd, *args, **kwargs):
+            recorded["cmd"] = cmd
+            return FakeCompleted()
+
+        monkeypatch.setattr(self.ias_run, "run", fake_run)
+        monkeypatch.setattr(self.ias_run.DefaultPaths, "check_ias_folders",
+                            lambda: True)
         ret = self._run_main(["-h", "-i", "MYSUP", "-r", "com.example.DoesNotExist"])
         out = self._output(capsys)
         # iasRun must NOT have treated -h as its own error...
         assert "cannot be the value of -i" not in out
-        # ...and the JVM must have been invoked with -h (visible in the log)
-        assert "Addes java/scala params ['-h']" in out
-        assert "com.example.DoesNotExist done" in out
+        assert "expected one argument" not in out
+        # ...and the JVM must have been invoked with the class name and -h
+        cmd = recorded["cmd"]
+        assert cmd[0] == "java"
+        assert "com.example.DoesNotExist" in cmd
+        assert "-h" in cmd[cmd.index("com.example.DoesNotExist") + 1:]
 
     def test_ias_run_missing_i_value_helper(self):
         '''Unit test of the ias_run_missing_i_value() detection helper.'''
