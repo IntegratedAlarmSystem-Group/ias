@@ -221,7 +221,17 @@ def main() -> int:
     # ``-h``/``--help`` are therefore not declared here: they fall into the
     # "unknown" arguments and are forwarded to the java/scala program.
     # iasRun's own help is available with ``-H``/``--helpIasRun``.
-    parser = argparse.ArgumentParser(description='Run a IAS java or scala program.', add_help=False)
+    #
+    # allow_abbrev=False is REQUIRED for that forwarding to work: with the
+    # default allow_abbrev=True, argparse accepts ``--help`` as an
+    # unambiguous prefix of ``--helpIasRun``, stores helpIasRun=True and
+    # DROPS the token from the forwarded arguments, while main() never
+    # reads ias_run_args.helpIasRun after parsing (the -H help is detected
+    # on the raw command line, before parsing) — so the request would be
+    # lost and the JVM tool would start a normal run instead of printing
+    # its help.
+    parser = argparse.ArgumentParser(description='Run a IAS java or scala program.',
+                                     add_help=False, allow_abbrev=False)
     parser.add_argument(
                         '-i',
                         '--logfileId',
