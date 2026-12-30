@@ -6,6 +6,9 @@ env:
 jobs:
   Build-IAS:
     runs-on: ubuntu-latest
+    env:
+      # Headless Qt for the AlarmGui pytest tests (no display on CI runners).
+      QT_QPA_PLATFORM: offscreen
     outputs:
       ias_root_path: ${{ steps.set-env.outputs.IAS_ROOT }}
     steps:
